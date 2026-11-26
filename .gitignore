@@ -1,0 +1,42 @@
+# Python virtual environments
+venv/
+venv312/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+Backend/.jwt_secret
+
+# Runtime data (re-created by the app)
+Backend/uploads/
+vector_database/
+chroma_db/
+
+# Node.js
+node_modules/
+
+# Next.js build files
+.next/
+out/
+dist/
+
+# Older frontend versions
+/Frontend/
+/Frontend1/
+
+# IDE settings
+.vscode/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
