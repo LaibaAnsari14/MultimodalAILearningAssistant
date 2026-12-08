@@ -8,10 +8,13 @@ import {
   BookOpen,
   Bookmark,
   Brain,
+  CalendarDays,
   ChartLine,
   CircleHelp,
   CloudUpload,
+  FileStack,
   Files,
+  GraduationCap,
   House,
   Layers,
   LayoutDashboard,
@@ -20,6 +23,7 @@ import {
   MessageCircle,
   Settings,
   User,
+  Users,
 } from "lucide-react";
 import ROUTES from "./routes";
 
@@ -41,12 +45,33 @@ export const MAIN_NAV = [
   { id: "progress", label: "Progress", href: ROUTES.progress, icon: ChartLine },
 ];
 
-/** Teacher side: bottom tab bar (mobile) / sidebar (desktop). */
+/**
+ * Teacher side: bottom tab bar (mobile) / sidebar (desktop).
+ * `mobile: false` items appear only in the desktop sidebar (the bottom bar keeps 4-5 tabs).
+ */
 export const TEACHER_NAV = [
   { id: "dashboard", label: "Dashboard", href: ROUTES.teacher.home, icon: LayoutGrid, exact: true },
   { id: "tracker", label: "Tracker", href: ROUTES.teacher.tracker(), icon: ListChecks },
-  { id: "uploads", label: "Uploads", href: ROUTES.teacher.upload(), icon: CloudUpload, activeOn: [/^\/teacher\/materials/, /^\/teacher\/reviews/] },
+  {
+    id: "uploads",
+    label: "Uploads",
+    href: ROUTES.teacher.materials(),
+    icon: CloudUpload,
+    activeOn: [/^\/teacher\/upload/, /^\/teacher\/reviews/],
+  },
+  { id: "exam", label: "Exam", href: ROUTES.teacher.exam(), icon: GraduationCap },
+  { id: "students", label: "Students", href: ROUTES.teacher.students(), icon: Users, mobile: false },
   { id: "profile", label: "Profile", href: ROUTES.teacher.profile, icon: User, activeOn: [/^\/teacher\/settings/] },
+];
+
+/** Admin side: same shell as the teacher side. */
+export const ADMIN_NAV = [
+  { id: "overview", label: "Overview", href: ROUTES.admin.home, icon: LayoutDashboard, exact: true },
+  { id: "users", label: "Users", href: ROUTES.admin.users(), icon: Users },
+  { id: "courses", label: "Courses", href: ROUTES.admin.courses, icon: BookOpen, activeOn: [/^\/admin\/sections/] },
+  { id: "sessions", label: "Sessions", href: ROUTES.admin.sessions, icon: CalendarDays, mobile: false },
+  { id: "materials", label: "Materials", href: ROUTES.admin.materials, icon: FileStack },
+  { id: "exam", label: "Exam", href: ROUTES.admin.exam(), icon: GraduationCap },
 ];
 
 /** Full-height "focus" screens that hide the mobile bottom tab bar. */
@@ -61,6 +86,7 @@ export const DRAWER_PRIMARY = [
   { id: "courses", label: "Courses", icon: BookOpen, expandable: "courses" },
   { id: "bookmarks", label: "Bookmarks", href: ROUTES.bookmarks, icon: Bookmark },
   { id: "progress", label: "Progress", href: ROUTES.progress, icon: ChartLine },
+  { id: "exam-prep", label: "Exam Preparation", href: ROUTES.examPrep(), icon: GraduationCap },
 ];
 
 export const DRAWER_SECONDARY = [

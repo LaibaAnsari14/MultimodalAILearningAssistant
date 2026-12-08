@@ -14,16 +14,16 @@ const ICON_BTN =
  *
  * @param {(input: {text: string, files: File[]}) => Promise<void>} onSend
  * @param {boolean} sending
- * @param {boolean} [voiceEnabled=false] - voice questions are planned; the mic stays disabled until then
+ * @param {boolean} [voiceEnabled=true] - show the mic for spoken questions (Whisper writes them down on the server)
  */
-export default function TutorComposer({ onSend, sending, voiceEnabled = false }) {
+export default function TutorComposer({ onSend, sending, voiceEnabled = true }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
   const fileRef = useRef(null);
   const photoRef = useRef(null);
   const recorder = useVoiceRecorder();
 
-  // The tutor reads one image per question (OCR); a new pick replaces the previous one.
+  // One attachment per question (an image or a voice note); a new one replaces the previous one.
   const addFiles = (list) => setFiles(Array.from(list ?? []).slice(0, 1));
   const canSend = (text.trim() || files.length) && !sending && !recorder.recording;
 
@@ -38,7 +38,7 @@ export default function TutorComposer({ onSend, sending, voiceEnabled = false })
   const toggleRecording = async () => {
     if (recorder.recording) {
       const file = await recorder.stop();
-      if (file) setFiles((prev) => [...prev, file]);
+      if (file) setFiles([file]);
     } else {
       recorder.start();
     }
@@ -66,7 +66,7 @@ export default function TutorComposer({ onSend, sending, voiceEnabled = false })
       )}
 
       <div className="flex items-center gap-1">
-        <button type="button" onClick={() => fileRef.current?.click()} className={ICON_BTN} aria-label="Attach an image or screenshot" disabled={sending}>
+        <button type="button" onClick={() => fileRef.current?.click()} className={ICON_BTN} aria-label="Attach an image, screenshot or audio clip" disabled={sending}>
           <Plus className="w-[20px] h-[20px]" strokeWidth={1.8} />
         </button>
         <button type="button" onClick={() => photoRef.current?.click()} className={ICON_BTN} aria-label="Add a photo" disabled={sending}>
@@ -81,7 +81,7 @@ export default function TutorComposer({ onSend, sending, voiceEnabled = false })
           disabled={sending || !voiceEnabled || !recorder.supported}
           title={
             !voiceEnabled
-              ? "Voice questions are coming soon"
+              ? "Voice questions are turned off"
               : recorder.supported
                 ? undefined
                 : "Voice recording isn’t supported in this browser"
@@ -109,7 +109,7 @@ export default function TutorComposer({ onSend, sending, voiceEnabled = false })
                 send();
               }
             }}
-            placeholder="Ask about your material"
+            placeholder="Ask about your material — English or Roman Urdu"
             disabled={sending}
             className="flex-1 min-w-0 max-h-[120px] px-2 py-2 bg-transparent resize-none text-[14.5px] lg:text-[15px] text-curio-ink placeholder:text-curio-muted outline-none"
           />
@@ -128,7 +128,7 @@ export default function TutorComposer({ onSend, sending, voiceEnabled = false })
 
       {recorder.error && <p className="px-2 pt-1 text-[12px] text-red-500">{recorder.error}</p>}
 
-      <input ref={fileRef} type="file" className="sr-only" tabIndex={-1} accept="image/*" onChange={(e) => (addFiles(e.target.files), (e.target.value = ""))} />
+      <input ref={fileRef} type="file" className="sr-only" tabIndex={-1} accept="image/*,audio/*" onChange={(e) => (addFiles(e.target.files), (e.target.value = ""))} />
       <input ref={photoRef} type="file" className="sr-only" tabIndex={-1} accept="image/*" capture="environment" onChange={(e) => (addFiles(e.target.files), (e.target.value = ""))} />
     </div>
   );

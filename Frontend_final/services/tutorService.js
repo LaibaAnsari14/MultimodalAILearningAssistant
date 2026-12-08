@@ -1,22 +1,22 @@
 /**
- * Tutor Service — AI tutor conversation per course.
+ * Tutor Service — AI tutor conversations per course, always loaded live from the backend.
  *
  * Assistant replies are a list of typed "blocks" (heading, paragraph, formula,
  * figure). The UI renders whichever blocks arrive, so the backend can evolve
  * answer formats without UI changes.
  */
 
-import { ENDPOINTS, USE_MOCK_API } from "@/config/api";
-import { MOCK_TUTOR_COURSE, buildMockConversation, buildMockReply } from "@/content/mock/tutor";
-import { readJSON, wait, writeJSON } from "@/lib/mockStore";
+import { ENDPOINTS } from "@/config/api";
 import ApiService from "./apiClient";
 
-const mockKey = (courseId) => `mock_tutor_${courseId}`;
+const toScope = (s) => ({ lectureId: s?.lecture_id ?? null, topicId: s?.topic_id ?? null, label: s?.label ?? null });
 
 /**
  * @typedef {{id: string, kind: "image"|"audio"|"file", url: string, name: string}} Attachment
- * @typedef {{type: "heading"|"paragraph", text: string}
+ * @typedef {{type: "heading"|"paragraph"|"notice", text: string, lang?: string, dir?: "rtl"}
  *         | {type: "formula", expression: string, legend: string}
+ *         | {type: "translation", language: string, text: string}   (Urdu / Roman Urdu question, English used for search)
+ *         | {type: "definition"|"exam_answer", label: string, text: string}   (English help under an Urdu answer)
  *         | {type: "figure", imageUrl: string, tag: string, caption: string,
  *            source: {label: string, materialId: string, page: number}|null}
  *         | {type: "citation", label: string, materialId: string, page: number|null}} Block
@@ -52,51 +52,69 @@ function toMessage(m) {
 }
 
 export const tutorService = {
-  /** @returns {Promise<{course: {id: string, title: string}, messages: TutorMessage[]}>} */
-  async getConversation(courseId) {
-    if (USE_MOCK_API) {
-      await wait();
-      const messages = readJSON(mockKey(courseId), null) ?? buildMockConversation();
-      return { course: { ...MOCK_TUTOR_COURSE, id: courseId || MOCK_TUTOR_COURSE.id }, messages: messages.map(toMessage) };
-    }
-    const raw = await ApiService.get(ENDPOINTS.tutor.conversation(courseId));
-    return { course: raw.course, messages: raw.messages.map(toMessage) };
+  /**
+   * Courses with their lectures (week modules) and topics, for the scope picker.
+   * @returns {Promise<{id: string, title: string, abbreviation: string,
+   *   lectures: {id: string, weekNo: number, title: string, topics: {id: string, title: string}[]}[]}[]>}
+   */
+  async getCourses() {
+    const raw = await ApiService.get(ENDPOINTS.tutor.courses);
+    return raw.courses.map((c) => ({
+      id: c.id,
+      title: c.title,
+      abbreviation: c.abbreviation ?? "",
+      lectures: (c.lectures ?? []).map((l) => ({ id: l.id, weekNo: l.week_no, title: l.title, topics: l.topics ?? [] })),
+    }));
+  },
+
+  /**
+   * One stored conversation, or an empty new chat for the course when threadId is empty.
+   * @returns {Promise<{course: {id: string, title: string}, threadId: string|null,
+   *   scope: {lectureId: string|null, topicId: string|null, label: string|null}, messages: TutorMessage[]}>}
+   */
+  async getConversation(courseId, threadId = null) {
+    const raw = await ApiService.get(ENDPOINTS.tutor.conversation(courseId, threadId));
+    return { course: raw.course, threadId: raw.thread_id ?? null, scope: toScope(raw.scope), messages: raw.messages.map(toMessage) };
+  },
+
+  /**
+   * Past conversations, newest first (all courses unless courseId is given).
+   * @returns {Promise<{id: string, title: string, course: {id: string, title: string},
+   *   scope: {lectureId: string|null, topicId: string|null, label: string|null}, messageCount: number, updatedAt: string}[]>}
+   */
+  async listThreads(courseId = null) {
+    const raw = await ApiService.get(ENDPOINTS.tutor.threads(courseId));
+    return raw.threads.map((t) => ({
+      id: t.id,
+      title: t.title,
+      course: t.course,
+      scope: toScope(t.scope),
+      messageCount: t.message_count,
+      updatedAt: t.updated_at,
+    }));
+  },
+
+  async deleteThread(threadId) {
+    await ApiService.delete(ENDPOINTS.tutor.thread(threadId));
   },
 
   /**
    * Send a question with optional files (image / audio / document).
-   * @param {{courseId: string, text: string, files: File[]}} input
-   * @returns {Promise<TutorMessage[]>} the stored user message + assistant reply
+   * Without a threadId the server starts a new conversation.
+   * @param {{courseId: string, threadId?: string|null, lectureId?: string|null, topicId?: string|null, text: string, files: File[]}} input
+   * @returns {Promise<{threadId: string, messages: TutorMessage[]}>} the stored user message + assistant reply
    */
-  async send({ courseId, text, files = [] }) {
-    if (USE_MOCK_API) {
-      await wait(1100);
-      const user = {
-        id: `u-${Date.now()}`,
-        role: "user",
-        text: text || null,
-        // Object URLs only live for this page session — fine for a mock.
-        attachments: files.map((f, i) => ({
-          id: `att-${Date.now()}-${i}`,
-          kind: f.type.startsWith("image/") ? "image" : f.type.startsWith("audio/") ? "audio" : "file",
-          url: URL.createObjectURL(f),
-          name: f.name,
-        })),
-        blocks: [],
-      };
-      const reply = buildMockReply(text || files.map((f) => f.name).join(", "));
-      const history = readJSON(mockKey(courseId), null) ?? buildMockConversation();
-      // Persist text-only copies (blob URLs don't survive reloads).
-      writeJSON(mockKey(courseId), [...history, { ...user, attachments: [] }, reply]);
-      return [toMessage(user), toMessage(reply)];
-    }
+  async send({ courseId, threadId = null, lectureId = null, topicId = null, text, files = [] }) {
 
     const form = new FormData();
     form.append("course_id", courseId);
+    form.append("thread_id", threadId ?? "");
+    form.append("lecture_id", lectureId ?? "");
+    form.append("topic_id", topicId ?? "");
     form.append("text", text);
     files.forEach((f) => form.append("files", f));
     const raw = await ApiService.uploadFile(ENDPOINTS.tutor.send, form);
-    return raw.messages.map(toMessage);
+    return { threadId: raw.thread_id, messages: raw.messages.map(toMessage) };
   },
 };
 

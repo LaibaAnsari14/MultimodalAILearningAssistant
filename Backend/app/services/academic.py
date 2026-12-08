@@ -189,7 +189,7 @@ def can_access_material(db: Db, user, material_id: int) -> bool:
     if user.role == "student":
         if m["visibility"] != "public":
             return False
-        return bool(
+        in_section = bool(
             db.scalar(
                 """
                 SELECT COUNT(*) FROM enrollments e JOIN allocations a ON a.allocation_id = e.allocation_id
@@ -198,6 +198,12 @@ def can_access_material(db: Db, user, material_id: int) -> bool:
                 user.id, m["allocation_id"], m["allocation_id"], m["offered_id"],
             )
         )
+        if in_section:
+            return True
+        # Exam preparation: another teacher's lecture on a topic every teacher has taught.
+        from . import exam
+
+        return exam.student_can_see_exam_material(db, user.id, material_id)
     return user.role == "admin"
 
 

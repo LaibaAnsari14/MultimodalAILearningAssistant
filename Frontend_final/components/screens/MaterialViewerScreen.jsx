@@ -2,7 +2,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Bookmark, Download, ExternalLink } from "lucide-react";
+import { Bookmark, Download, ExternalLink, LoaderCircle } from "lucide-react";
 
 import ROUTES from "@/config/routes";
 import materialsService from "@/services/materialsService";
@@ -18,12 +18,13 @@ import MaterialTypeIcon from "@/components/materials/MaterialTypeIcon";
 /** Can the browser show this file inline? */
 function previewKind(file) {
   if (!file) return "none";
+  if (file.previewUrl) return "office"; // docx / pptx, converted to PDF by the server
   if (file.mime === "application/pdf") return "pdf";
   if (file.mime.startsWith("image/")) return "image";
   if (file.mime.startsWith("audio/")) return "audio";
   if (file.mime.startsWith("video/")) return "video";
   if (file.mime.startsWith("text/") || file.name.endsWith(".md")) return "text";
-  return "download"; // docx / pptx
+  return "download";
 }
 
 /**
@@ -51,6 +52,8 @@ export default function MaterialViewerScreen({ materialId }) {
 
   const primary = m?.files?.[0];
   const kind = previewKind(primary);
+  // First open of an Office file waits for the server-side conversion (a few seconds).
+  const [previewLoaded, setPreviewLoaded] = useState(false);
 
   return (
     <div className="max-w-[1100px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
@@ -84,6 +87,17 @@ export default function MaterialViewerScreen({ materialId }) {
               <Bookmark className={`w-4 h-4 ${isBookmarked ? "fill-current" : ""}`} strokeWidth={1.9} aria-hidden="true" />
               {isBookmarked ? "Saved" : "Bookmark"}
             </button>
+            {primary?.previewUrl && (
+              <a
+                href={primary.previewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-[10px] border border-[#E2E5F0] bg-white text-[13px] font-semibold text-curio-accent transition-all hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-curio-accent"
+              >
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                Open
+              </a>
+            )}
             {primary && (
               <a
                 href={primary.url}
@@ -91,8 +105,8 @@ export default function MaterialViewerScreen({ materialId }) {
                 rel="noreferrer"
                 className="h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-[10px] bg-curio-primary text-white text-[13px] font-semibold transition-colors hover:bg-curio-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-curio-accent focus-visible:ring-offset-2"
               >
-                {kind === "download" ? <Download className="w-4 h-4" aria-hidden="true" /> : <ExternalLink className="w-4 h-4" aria-hidden="true" />}
-                {kind === "download" ? "Download" : "Open"}
+                {kind === "download" || kind === "office" ? <Download className="w-4 h-4" aria-hidden="true" /> : <ExternalLink className="w-4 h-4" aria-hidden="true" />}
+                {kind === "download" || kind === "office" ? "Download" : "Open"}
               </a>
             )}
           </Card>
@@ -104,7 +118,17 @@ export default function MaterialViewerScreen({ materialId }) {
           )}
 
           <Card className="overflow-hidden">
-            {kind === "pdf" || kind === "text" ? (
+            {kind === "office" ? (
+              <div className="relative">
+                {!previewLoaded && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white text-[13px] text-curio-muted" aria-live="polite">
+                    <LoaderCircle className="w-6 h-6 animate-spin text-curio-accent" aria-hidden="true" />
+                    Preparing preview…
+                  </div>
+                )}
+                <iframe src={primary.previewUrl} title={m.title} onLoad={() => setPreviewLoaded(true)} className="w-full h-[75vh] bg-white" />
+              </div>
+            ) : kind === "pdf" || kind === "text" ? (
               <iframe src={primary.url} title={m.title} className="w-full h-[75vh] bg-white" />
             ) : kind === "image" ? (
               <div className="p-3 grid gap-3 sm:grid-cols-2">

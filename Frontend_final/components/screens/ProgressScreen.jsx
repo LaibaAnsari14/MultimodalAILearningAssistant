@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { CalendarDays, Clock, Flame, Trophy } from "lucide-react";
+import { useCallback, useState } from "react";
+import { Clock, Flame, Trophy } from "lucide-react";
 
 import progressService from "@/services/progressService";
 import useAsyncData from "@/hooks/useAsyncData";
@@ -9,14 +9,11 @@ import { formatStudyTime, formatWeekRange, toISODate } from "@/lib/format";
 
 import Card from "@/components/ui/Card";
 import ErrorState from "@/components/ui/ErrorState";
-import SelectMenu from "@/components/ui/SelectMenu";
 import ProgressRing from "@/components/charts/ProgressRing";
 import MiniBarChart from "@/components/charts/MiniBarChart";
 import SubjectPerformance from "@/components/progress/SubjectPerformance";
 import TopicHistory from "@/components/progress/TopicHistory";
-
-/** How many past weeks the calendar menu offers. */
-const WEEK_OPTIONS = 8;
+import WeekPicker, { mondayOf } from "@/components/progress/WeekPicker";
 
 const FULL_DAY = { 0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday", 4: "Friday", 5: "Saturday", 6: "Sunday" };
 
@@ -37,51 +34,23 @@ function StatTile({ label, value, icon: Icon, iconClass }) {
  * Weekly analytics from progressService; the calendar button switches week.
  */
 export default function ProgressScreen() {
-  const [weekStart, setWeekStart] = useState(undefined);
-  const fetchProgress = useCallback(() => progressService.getProgress(weekStart), [weekStart]);
+  // Monday of the week being shown (local date). null = current week.
+  const [weekStart, setWeekStart] = useState(null);
+  const fetchProgress = useCallback(() => progressService.getProgress(weekStart ? toISODate(weekStart) : undefined), [weekStart]);
   const { data: p, loading, error, reload } = useAsyncData(fetchProgress);
 
-  // Week choices: the latest week returned first load, then previous weeks.
-  const [anchor, setAnchor] = useState(null);
-  if (p && !anchor) setAnchor(p.week.start);
-  const weekOptions = useMemo(() => {
-    if (!anchor) return [];
-    return Array.from({ length: WEEK_OPTIONS }, (_, i) => {
-      const start = new Date(anchor);
-      start.setDate(anchor.getDate() - i * 7);
-      const end = new Date(start);
-      end.setDate(start.getDate() + 6);
-      return { value: toISODate(start), label: i === 0 ? `This week · ${formatWeekRange(start, end)}` : formatWeekRange(start, end) };
-    });
-  }, [anchor]);
+  const shownMonday = weekStart ?? p?.week.start ?? mondayOf(new Date());
+  // Highlight today's bar when the current week is shown.
+  const todayIndex = (() => {
+    const diff = Math.round((new Date().setHours(0, 0, 0, 0) - shownMonday.getTime()) / 86_400_000);
+    return diff >= 0 && diff < 7 ? [diff] : [];
+  })();
 
-  const selectedWeek = weekStart ?? (anchor ? toISODate(anchor) : undefined);
-
-  const weekMenu = (
-    <SelectMenu
-      label="Choose week"
-      options={weekOptions}
-      value={selectedWeek}
-      onChange={setWeekStart}
-      renderTrigger={({ toggle, open }) => (
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label="Choose week"
-          aria-expanded={open}
-          aria-haspopup="listbox"
-          disabled={!weekOptions.length}
-          className="w-[38px] h-[38px] lg:w-[42px] lg:h-[42px] rounded-[12px] bg-white border border-[#E6E8F2] flex items-center justify-center text-curio-primary transition-all hover:shadow-md hover:-translate-y-px focus:outline-none focus-visible:ring-2 focus-visible:ring-curio-accent"
-        >
-          <CalendarDays className="w-[20px] h-[20px]" strokeWidth={1.8} aria-hidden="true" />
-        </button>
-      )}
-    />
-  );
+  const weekMenu = <WeekPicker value={shownMonday} onChange={setWeekStart} disabled={loading && !p} />;
 
   return (
     <div className="max-w-[1100px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <header className="flex items-start gap-3 motion-safe:animate-fadeIn">
+      <header className="relative z-30 flex items-start gap-3 motion-safe:animate-fadeIn">
         <div className="flex-1 min-w-0">
           <h1 className="text-[24px] lg:text-[28px] tracking-tight text-curio-ink">Your progress</h1>
           <p className="text-[11.5px] lg:text-[13px] text-curio-muted">
@@ -134,7 +103,7 @@ export default function ProgressScreen() {
                   format={(v) => formatStudyTime(v)}
                   barClassName="bg-[#BFE5EC]"
                   highlightClassName="bg-[#1593A6]"
-                  highlight={[p.studyByDay.length - 1]}
+                  highlight={todayIndex}
                   caption="Study time per day this week"
                   height={76}
                   barWidthClassName="w-[11px] lg:w-[16px]"
@@ -165,7 +134,7 @@ export default function ProgressScreen() {
 
           <div className="grid gap-3 lg:gap-4 lg:grid-cols-2 lg:items-start">
             <SubjectPerformance subjects={p.subjects} style={{ animationDelay: "160ms" }} />
-            <TopicHistory topics={p.topics} sessionsCount={p.sessionsCount} style={{ animationDelay: "220ms" }} />
+            <TopicHistory topics={p.topics} sessionsCount={p.sessionsCount} sessionsBreakdown={p.sessionsBreakdown} style={{ animationDelay: "220ms" }} />
           </div>
         </div>
       )}

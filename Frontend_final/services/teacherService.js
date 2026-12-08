@@ -6,6 +6,7 @@
 
 import { ENDPOINTS, USE_MOCK_API } from "@/config/api";
 import ApiService from "./apiClient";
+import { toCoverage } from "./examService";
 
 function ensureApi() {
   if (USE_MOCK_API) throw new Error("Teacher screens need the backend (set NEXT_PUBLIC_USE_MOCK_API=false).");
@@ -123,10 +124,80 @@ export const teacherService = {
     return { id: raw.id };
   },
 
+  /** The teacher's own uploads, newest first. */
   async listUploads() {
     ensureApi();
     const raw = await ApiService.get(ENDPOINTS.teacher.materials);
-    return raw.items;
+    return raw.items.map((m) => ({
+      id: m.id,
+      title: m.title,
+      type: m.type,
+      uploadedAt: m.uploaded_at,
+      pageCount: m.page_count,
+      weekNo: m.week_no,
+      course: m.course,
+      section: m.section,
+      status: m.processing_status, // pending | processing | indexed | failed
+      stage: m.processing_stage,
+      progressPercent: m.progress_percent,
+      error: m.error,
+    }));
+  },
+
+  /** Delete one of the teacher's own uploads (file, chunks and embeddings). */
+  async deleteUpload(materialId) {
+    ensureApi();
+    await ApiService.delete(ENDPOINTS.teacher.material(materialId));
+  },
+
+  /**
+   * Topics of the exam weeks with which teachers taught them (common = all teachers).
+   * @param {string} [courseId]
+   * @param {"mids"|"finals"} [exam]
+   */
+  async getExamCoverage(courseId, exam) {
+    ensureApi();
+    const raw = await ApiService.get(ENDPOINTS.teacher.examCoverage(courseId, exam));
+    if (!raw.course) return { courses: [], course: null, coverage: null };
+    return {
+      courses: raw.courses,
+      course: raw.course,
+      me: raw.me,
+      coverage: toCoverage(raw),
+    };
+  },
+
+  /**
+   * Change the weeks an exam covers for the whole course (all sections and teachers).
+   * Sending the default weeks (1–8 / 9–16) removes the change.
+   */
+  async setExamWeeks({ courseId, exam, fromWeek, toWeek }) {
+    ensureApi();
+    return ApiService.put(ENDPOINTS.teacher.examWeeks, {
+      course_id: Number(courseId),
+      exam,
+      from_week: fromWeek,
+      to_week: toWeek,
+    });
+  },
+
+  /** Students of one section with quiz average, quizzes taken and weak topics. */
+  async getStudents(allocationId) {
+    ensureApi();
+    const raw = await ApiService.get(ENDPOINTS.teacher.students(allocationId));
+    return {
+      allocations: raw.allocations,
+      allocation: raw.allocation,
+      students: raw.students.map((s) => ({
+        id: s.id,
+        name: s.name,
+        rollNumber: s.roll_number,
+        quizAveragePercent: s.quiz_average_percent,
+        quizzesTaken: s.quizzes_taken,
+        weakTopics: s.weak_topics,
+        lastActiveAt: s.last_active_at,
+      })),
+    };
   },
 
   /** Processing status of any material the teacher can see. */
@@ -146,7 +217,8 @@ export const teacherService = {
       fileType: s.file_type,
       error: s.error,
       note: s.note,
-      fileUrl: ApiService.fileUrl(ENDPOINTS.materials.file(materialId)),
+      // view=1: Word/PowerPoint files open as an in-app preview instead of downloading.
+      fileUrl: ApiService.fileUrl(`${ENDPOINTS.materials.file(materialId)}&view=1`),
     };
   },
 
@@ -168,7 +240,8 @@ export const teacherService = {
       file: { name: r.file.name, type: r.file.type, sizeBytes: r.file.size_bytes },
       status: r.status, // pending | approved | declined
       feedback: r.feedback,
-      fileUrl: ApiService.fileUrl(ENDPOINTS.materials.file(materialId)),
+      // view=1: Word/PowerPoint files open as an in-app preview instead of downloading.
+      fileUrl: ApiService.fileUrl(`${ENDPOINTS.materials.file(materialId)}&view=1`),
     };
   },
 

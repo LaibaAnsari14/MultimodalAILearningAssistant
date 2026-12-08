@@ -6,7 +6,7 @@ Prerequisites (once)
   * SQL Server instance running (default: localhost\\MSSQLSERVER01) with the
     database CURIO_CORTEX_DB_DRAFT, and Backend/db/migrations/001_app_features.sql
     executed in SSMS.
-  * Ollama running with the model pulled:   ollama pull qwen2.5:3b
+  * Ollama running with the model pulled:   ollama pull qwen2.5:7b
   * Node.js 18+ for the frontend.
 
 1) Backend (this folder) -> http://127.0.0.1:8000   (API docs: /docs)

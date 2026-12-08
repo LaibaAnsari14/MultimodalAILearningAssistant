@@ -104,3 +104,9 @@ def require_teacher(user: CurrentUser = Depends(current_user)) -> CurrentUser:
     if user.role != "teacher":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This area is for teachers.")
     return user
+
+
+def require_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This area is for administrators.")
+    return user

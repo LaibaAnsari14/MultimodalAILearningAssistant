@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from ..db import Db, get_db
 from ..security import CurrentUser, require_student
 from ..services import academic
-from .student import quiz_average, streak_days
+from .student import LEARNING_ACTIVITY_PARAMS, LEARNING_ACTIVITY_SQL, quiz_average, streak_days
 
 router = APIRouter(tags=["progress"])
 DAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"]
@@ -51,6 +51,7 @@ def progress(
         subjects.append({"id": str(a["course_id"]), "name": a["course_name"], "percent": avg if avg is not None else coverage})
     overall = round(sum(s["percent"] for s in subjects) / len(subjects)) if subjects else 0
 
+    # Topics practised this week: topics of questions in quizzes the student finished this week.
     topics = db.all(
         """
         SELECT sp.topic_id, t.topic_name, sp.quiz_average, sp.is_weak_point, sp.is_strong_point, sp.last_revised_at,
@@ -58,14 +59,21 @@ def progress(
                 JOIN quiz_attempts at ON at.attempt_id = qa.attempt_id
                 WHERE qq.topic_id = sp.topic_id AND at.student_id = sp.student_id) AS revisions
         FROM student_progress sp JOIN topics t ON t.topic_id = sp.topic_id
-        WHERE sp.student_id = ? ORDER BY sp.is_weak_point DESC, sp.last_revised_at DESC
+        WHERE sp.student_id = ?
+          AND EXISTS (SELECT 1 FROM quiz_attempts at JOIN quiz_questions qq ON qq.quiz_id = at.quiz_id
+                      WHERE at.student_id = sp.student_id AND qq.topic_id = sp.topic_id
+                        AND at.finished_at >= ? AND at.finished_at < ?)
+        ORDER BY sp.is_weak_point DESC, sp.last_revised_at DESC
         """,
-        user.id,
-    )
-    sessions_count = db.scalar(
-        "SELECT COUNT(*) FROM study_activity WHERE user_id = ? AND created_at >= ? AND created_at < ? AND seconds > 0",
         user.id, start_dt, end_dt,
     )
+    # Learning sessions this week: quizzes finished + summaries + flashcard decks generated.
+    week_activity = db.all(
+        f"SELECT kind, COUNT(*) AS n FROM ({LEARNING_ACTIVITY_SQL}) a WHERE a.at >= ? AND a.at < ? GROUP BY kind",
+        *[user.id] * LEARNING_ACTIVITY_PARAMS, start_dt, end_dt,
+    )
+    activity_counts = {r["kind"]: r["n"] for r in week_activity}
+    sessions_count = sum(activity_counts.values())
     semester = db.scalar("SELECT semester_no FROM students WHERE student_id = ?", user.id)
     return {
         "week": {"start": start.isoformat(), "end": end.isoformat()},
@@ -78,7 +86,8 @@ def progress(
         "study_change_percent": change,
         "quiz_by_day": quiz_by_day,
         "subjects": subjects,
-        "sessions_count": sessions_count or 0,
+        "sessions_count": sessions_count,
+        "sessions_breakdown": {k: activity_counts.get(k, 0) for k in ("quiz", "summary", "flashcards")},
         "topics": [
             {
                 "id": str(t["topic_id"]),

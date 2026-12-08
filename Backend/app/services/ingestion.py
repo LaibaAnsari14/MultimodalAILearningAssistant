@@ -1,7 +1,8 @@
 """
 Material processing pipeline (runs in the background after an upload).
 
-  uploaded (10%) -> extracting (35%, Docling text + OCR) -> analyzing (65%,
+  uploaded (10%) -> extracting (35%, Docling text + OCR; Whisper for audio/video;
+  vision-model descriptions for images) -> analyzing (65%,
   headings -> topics) -> indexing (85%, embeddings -> ChromaDB + document_chunks)
   -> indexed (100%)
 
@@ -16,7 +17,7 @@ import uuid
 from pathlib import Path
 
 from ..db import session
-from . import academic
+from . import academic, media
 from .notify import notify, notify_students_of_material
 
 log = logging.getLogger("curio.ingestion")
@@ -133,6 +134,8 @@ def subtopics_from_chunks(chunks: list[dict]) -> list[str]:
     for c in chunks:
         name = re.sub(r"\s+", " ", c["topic"]).strip(" #:-")
         key = name.lower()
+        if key.startswith(("transcript ", "image description")):  # generated headings, not lecture topics
+            continue
         if len(name) < 4 or len(name) > 120 or key in seen or any(w in key for w in _NOT_TOPICS):
             continue
         seen.add(key)
@@ -140,6 +143,65 @@ def subtopics_from_chunks(chunks: list[dict]) -> list[str]:
         if len(names) >= MAX_SUBTOPICS:
             break
     return names
+
+
+# ----------------------------------------------------------------- weeks / topics
+
+_WEEK_RE = re.compile(r"(?:\bweek|\bwk)[\s\-_.]*0*(\d{1,2})(?!\d)", re.I)
+
+
+def week_from_title(text: str | None) -> int | None:
+    """'AI-WK-1-Lec-1-2' -> 1, 'Wk03 Supervised Learning' -> 3, 'Week 12 notes' -> 12."""
+    match = _WEEK_RE.search(text or "")
+    if not match:
+        return None
+    week = int(match.group(1))
+    return week if 1 <= week <= 30 else None
+
+
+def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: int, chunks: list[dict]) -> dict[str, int]:
+    """Create (or reuse) the week module and its sub-topics for a teacher material and
+    link the material to the week. Returns {sub-topic name: topic_id}."""
+    parent_id = db.scalar(
+        "SELECT topic_id FROM topics WHERE course_id = ? AND session_id = ? AND week_no = ? AND parent_topic_id IS NULL",
+        course["course_id"], course["session_id"], week_no,
+    )
+    if not parent_id:
+        parent_id = db.insert(
+            "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
+            "OUTPUT INSERTED.topic_id VALUES (?, ?, NULL, ?, ?)",
+            course["course_id"], course["session_id"], week_no, title,
+        )
+    topic_by_name: dict[str, int] = {}
+    for name in subtopics_from_chunks(chunks):
+        existing = db.scalar("SELECT topic_id FROM topics WHERE parent_topic_id = ? AND topic_name = ?", parent_id, name)
+        topic_by_name[name] = existing or db.insert(
+            "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
+            "OUTPUT INSERTED.topic_id VALUES (?, ?, ?, ?, ?)",
+            course["course_id"], course["session_id"], parent_id, week_no, name,
+        )
+    db.execute("UPDATE materials SET topic_id = ? WHERE material_id = ?", parent_id, material_id)
+    return topic_by_name
+
+
+def link_material_to_week(material_id: int, week_no: int) -> int:
+    """Attach an already-processed teacher material to a week (Topic Tracker) using its
+    stored chunks — no re-extraction needed. Returns the week topic id."""
+    with session() as db:
+        m = db.one("SELECT material_id, title FROM materials WHERE material_id = ?", material_id)
+        course = academic.material_course(db, material_id)
+        if not m or not course or not course["course_id"]:
+            raise ValueError(f"Material {material_id} has no course.")
+        rows = db.all(
+            "SELECT chunk_id, section_heading FROM document_chunks WHERE material_id = ? ORDER BY chunk_index", material_id
+        )
+        chunks = [{"topic": r["section_heading"] or "", "content": ""} for r in rows]
+        topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
+        for r in rows:
+            topic_id = topic_by_name.get(re.sub(r"\s+", " ", r["section_heading"] or "").strip(" #:-"))
+            if topic_id:
+                db.execute("UPDATE document_chunks SET topic_id = ? WHERE chunk_id = ?", topic_id, r["chunk_id"])
+        return db.scalar("SELECT topic_id FROM materials WHERE material_id = ?", material_id)
 
 
 # ----------------------------------------------------------------- pipeline
@@ -158,11 +220,24 @@ def _stage(material_id: int, stage: str, percent: int, status: str = "processing
 _pipeline_lock = threading.Lock()  # one material at a time (Docling/embeddings aren't thread-safe)
 
 
+def _build_previews(files: list[str]) -> None:
+    """Convert Office uploads to a viewable preview now, so the first open is instant."""
+    from . import preview
+
+    for f in files:
+        if preview.needs_preview(f):
+            try:
+                preview.ensure_preview(f)
+            except Exception:  # noqa: BLE001 - previews are best-effort; the viewer retries on open
+                log.exception("Preview generation failed for %s", f)
+
+
 def process_material(material_id: int, files: list[str], text: str | None = None, week_no: int | None = None) -> None:
     """Background job. Never raises: failures are stored on the material."""
     try:
         with _pipeline_lock:
             _run(material_id, files, text, week_no)
+        _build_previews(files)
     except Exception as exc:  # noqa: BLE001
         log.exception("Processing failed for material %s", material_id)
         _stage(material_id, "failed", 100, "failed", error_message=str(exc)[:2000])
@@ -181,21 +256,35 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
 
     # 1) Extraction -------------------------------------------------------
     _stage(material_id, "extracting", 35)
+    duration = None
     if file_type in ("audio", "video"):
-        # Voice/video transcription is planned for later: keep the file, skip indexing.
-        _stage(material_id, "indexed", 100, "indexed", word_count=0,
-               error_message="Transcription for audio/video is not available yet; the file is stored and playable.")
-        _after_indexed(material_id)
-        return
-
-    if file_type == "text":
+        # Speech -> English text with Whisper (Urdu lectures are translated), ~1-minute blocks.
+        blocks, duration = [], 0
+        for f in files:
+            t = media.transcribe(f, to_english=True)
+            blocks += media.transcript_blocks(t["segments"])
+            duration += t["duration"]
+            log.info("Transcribed %s: %ss of %s speech", f, t["duration"], t["language"])
+        if not blocks:
+            raise ValueError("No speech could be recognised in this recording.")
+    elif file_type == "text":
         blocks = extract_text_file(text or "")
     else:
         blocks = []
         for index, f in enumerate(files):
             # Multiple images: each file counts as one page.
             offset = index if len(files) > 1 else 0
-            blocks += extract_blocks(Path(f), page_offset=offset)
+            try:
+                blocks += extract_blocks(Path(f), page_offset=offset)
+            except Exception:  # noqa: BLE001 - an image may still be understood by the vision model
+                if Path(f).suffix.lower() not in media.IMAGE_EXT:
+                    raise
+                log.exception("OCR failed for %s", f)
+            if Path(f).suffix.lower() in media.IMAGE_EXT:
+                # Diagrams/figures: OCR reads the words, the vision model explains the picture.
+                description = media.describe_image(f)
+                if description:
+                    blocks.append({"text": description, "heading": "Image description", "page": index + 1})
 
     words = sum(len(b["text"].split()) for b in blocks)
     pages = max((b["page"] or 0 for b in blocks), default=0) or (len(files) if files else 1)
@@ -203,30 +292,16 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
         raise ValueError("No readable text was found in this material.")
 
     # 2) Analysis: chunks + topics ------------------------------------------
-    _stage(material_id, "analyzing", 65, total_pages=pages, word_count=words)
+    _stage(material_id, "analyzing", 65, total_pages=None if duration is not None else pages, word_count=words,
+           **({"duration_seconds": duration} if duration is not None else {}))
     chunks = make_chunks(blocks)
     topic_by_name: dict[str, int] = {}
 
+    if m["uploader_role"] == "teacher" and not week_no:
+        week_no = week_from_title(m["title"]) or week_from_title(m["original_filename"])
     with session() as db:
         if course and course["course_id"] and week_no and m["uploader_role"] == "teacher":
-            parent_id = db.scalar(
-                "SELECT topic_id FROM topics WHERE course_id = ? AND session_id = ? AND week_no = ? AND parent_topic_id IS NULL",
-                course["course_id"], course["session_id"], week_no,
-            )
-            if not parent_id:
-                parent_id = db.insert(
-                    "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
-                    "OUTPUT INSERTED.topic_id VALUES (?, ?, NULL, ?, ?)",
-                    course["course_id"], course["session_id"], week_no, m["title"],
-                )
-            for name in subtopics_from_chunks(chunks):
-                existing = db.scalar("SELECT topic_id FROM topics WHERE parent_topic_id = ? AND topic_name = ?", parent_id, name)
-                topic_by_name[name] = existing or db.insert(
-                    "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
-                    "OUTPUT INSERTED.topic_id VALUES (?, ?, ?, ?, ?)",
-                    course["course_id"], course["session_id"], parent_id, week_no, name,
-                )
-            db.execute("UPDATE materials SET topic_id = ? WHERE material_id = ?", parent_id, material_id)
+            topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
 
     # 3) Indexing: embeddings + chunk rows -----------------------------------
     _stage(material_id, "indexing", 85)

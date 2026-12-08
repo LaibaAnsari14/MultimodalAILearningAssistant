@@ -10,3 +10,5 @@ docling
 pyodbc
 PyJWT
 bcrypt
+faster-whisper
+av

@@ -68,7 +68,7 @@ export default function TeacherDashboardScreen() {
 
           {data.pendingReviews > 0 && (
             <Link
-              href={ROUTES.teacher.notifications}
+              href={ROUTES.teacher.materials("requests")}
               className="mt-3 flex items-center gap-2.5 rounded-[12px] bg-[#FCEFD8] px-3.5 py-2.5 text-[13px] text-curio-ink transition-colors hover:bg-[#F9E6C4]"
             >
               <ShieldCheck className="w-4 h-4 text-[#B7791F]" aria-hidden="true" />
@@ -76,6 +76,7 @@ export default function TeacherDashboardScreen() {
               <ChevronRight className="ml-auto w-4 h-4 text-[#B7791F]" aria-hidden="true" />
             </Link>
           )}
+
 
           <FilterInput className="mt-4" value={filter} onChange={setFilter} placeholder="Search course title or code" />
 

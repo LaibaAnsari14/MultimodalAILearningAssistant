@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from ..config import settings
 from ..db import Db, get_db
 from ..security import CurrentUser, current_user, current_user_or_query_token, require_student
-from ..services import academic, ingestion
+from ..services import academic, ingestion, preview
 from ..services.notify import notify
 
 router = APIRouter(tags=["materials"])
@@ -264,7 +264,15 @@ def material_meta(material_id: int, user: CurrentUser = Depends(current_user), d
     return {
         **academic.material_item(m, user.id),
         "course": {"id": str(course["course_id"]), "code": course["course_code"], "title": course["course_name"]} if course and course["course_id"] else None,
-        "files": [{"index": i, "name": Path(f).name, "mime": mimetypes.guess_type(f)[0] or "application/octet-stream"} for i, f in enumerate(files)],
+        "files": [
+            {
+                "index": i,
+                "name": Path(f).name,
+                "mime": mimetypes.guess_type(f)[0] or "application/octet-stream",
+                "previewable": preview.needs_preview(f),  # Office file: open /preview instead
+            }
+            for i, f in enumerate(files)
+        ],
         "original_filename": m["original_filename"],
         "size_bytes": m["file_size_bytes"],
         "status": m["processing_status"],
@@ -274,7 +282,11 @@ def material_meta(material_id: int, user: CurrentUser = Depends(current_user), d
 
 @router.get("/materials/{material_id}/file")
 def material_file(
-    material_id: int, index: int = 0, user: CurrentUser = Depends(current_user_or_query_token), db: Db = Depends(get_db)
+    material_id: int,
+    index: int = 0,
+    view: bool = False,  # true: Office files come back as their in-app preview instead of a download
+    user: CurrentUser = Depends(current_user_or_query_token),
+    db: Db = Depends(get_db),
 ):
     _require_access(db, user, material_id)
     files = json.loads(db.scalar("SELECT file_url FROM materials WHERE material_id = ?", material_id) or "[]")
@@ -283,7 +295,33 @@ def material_file(
     path = (settings.upload_dir / files[index]).resolve()
     if settings.upload_dir.resolve() not in path.parents or not path.exists():
         raise HTTPException(404, "File not found.")
+    if view and preview.needs_preview(path):
+        target = preview.ensure_preview(path)
+        if target:
+            media = "application/pdf" if target.suffix == ".pdf" else "text/html; charset=utf-8"
+            return FileResponse(target, media_type=media, content_disposition_type="inline")
     return FileResponse(path, media_type=mimetypes.guess_type(str(path))[0], filename=path.name, content_disposition_type="inline")
+
+
+@router.get("/materials/{material_id}/preview")
+def material_preview(
+    material_id: int, index: int = 0, user: CurrentUser = Depends(current_user_or_query_token), db: Db = Depends(get_db)
+):
+    """Office files (.docx/.pptx/...) as PDF (or HTML fallback) so they open inside the app."""
+    _require_access(db, user, material_id)
+    files = json.loads(db.scalar("SELECT file_url FROM materials WHERE material_id = ?", material_id) or "[]")
+    if index < 0 or index >= len(files):
+        raise HTTPException(404, "File not found.")
+    path = (settings.upload_dir / files[index]).resolve()
+    if settings.upload_dir.resolve() not in path.parents or not path.exists():
+        raise HTTPException(404, "File not found.")
+    if not preview.needs_preview(path):
+        raise HTTPException(422, "This file opens directly; no preview is needed.")
+    target = preview.ensure_preview(path)
+    if not target:
+        raise HTTPException(500, "Couldn’t create a preview for this file. Use Download to open it.")
+    media = "application/pdf" if target.suffix == ".pdf" else "text/html; charset=utf-8"
+    return FileResponse(target, media_type=media, content_disposition_type="inline")
 
 
 @router.get("/materials/{material_id}/status")

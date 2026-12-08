@@ -1,4 +1,5 @@
-"""Teacher endpoints: dashboard, profile, topic tracker, uploads, student upload reviews."""
+"""Teacher endpoints: dashboard, profile, topic tracker, uploads, student upload reviews,
+exam coverage (topics every teacher of a course has taught) and section rosters."""
 
 import json
 
@@ -7,7 +8,8 @@ from pydantic import BaseModel, Field
 
 from ..db import Db, get_db
 from ..security import CurrentUser, require_teacher
-from ..services import academic, ingestion
+from ..services import academic, exam, ingestion
+from ..services.removal import delete_material
 from ..services.notify import notify
 from .materials import _file_type_for, create_material, save_upload
 
@@ -197,6 +199,10 @@ async def upload(
         raise HTTPException(422, "Unsupported material type.")
 
     name = title.strip() or (file[0].filename or "Lecture material").rsplit(".", 1)[0]
+    # The Topic Tracker is organised by week, so every lecture upload needs one.
+    week_no = week_no or ingestion.week_from_title(name) or ingestion.week_from_title(file[0].filename)
+    if not week_no:
+        raise HTTPException(422, "Choose the week this material belongs to, so it appears in the Topic Tracker.")
     material_id = create_material(
         db, title=name, file_type=_file_type_for(kind, file[0].filename or ""), uploaded_by=user.id,
         allocation_id=target_alloc["allocation_id"] if target_alloc else None, offered_id=offered_id,
@@ -214,8 +220,48 @@ async def upload(
 
 @router.get("/materials")
 def my_uploads(user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
-    rows = db.all(academic.MATERIAL_SELECT + " WHERE m.uploaded_by = ? ORDER BY m.upload_date DESC", user.id)
-    return {"total": len(rows), "items": [academic.material_item(r, user.id) for r in rows]}
+    """The teacher's own uploads with course, section and week."""
+    rows = db.all(
+        academic.MATERIAL_SELECT.replace(
+            "FROM materials m",
+            ", tp.week_no, c.course_code, c.course_name, al.section_name FROM materials m",
+        )
+        + """
+        LEFT JOIN topics tp          ON tp.topic_id = m.topic_id
+        LEFT JOIN allocations al     ON al.allocation_id = m.allocation_id
+        LEFT JOIN offered_courses oc ON oc.offered_id = COALESCE(m.offered_id, al.offered_id)
+        LEFT JOIN courses c          ON c.course_id = oc.course_id
+        WHERE m.uploaded_by = ? ORDER BY m.upload_date DESC
+        """,
+        user.id,
+    )
+    return {
+        "total": len(rows),
+        "items": [
+            {
+                **academic.material_item(r, user.id),
+                "week_no": r["week_no"],
+                "course": {"code": r["course_code"], "name": r["course_name"]} if r["course_code"] else None,
+                "section": r["section_name"] or "All sections",
+                "processing_stage": r["processing_stage"],
+                "progress_percent": r["progress_percent"],
+                "error": r["error_message"] if r["processing_status"] == "failed" else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.delete("/materials/{material_id}")
+def delete_upload(material_id: int, user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
+    """Delete one of the teacher's own uploads (file, chunks and embeddings)."""
+    m = db.one("SELECT material_id, processing_status FROM materials WHERE material_id = ? AND uploaded_by = ?", material_id, user.id)
+    if not m:
+        raise HTTPException(404, "Material not found.")
+    if m["processing_status"] == "processing":
+        raise HTTPException(409, "This material is still being processed. Try again when it's finished.")
+    delete_material(db, material_id)
+    return {"ok": True}
 
 
 # ----------------------------------------------------------------- student upload review
@@ -298,3 +344,113 @@ def review_upload(material_id: int, body: ReviewIn, user: CurrentUser = Depends(
         sender_id=user.id, allocation_id=r["allocation_id"],
     )
     return {"ok": True, "status": "approved" if approved else "declined"}
+
+
+# ----------------------------------------------------------------- exam coverage
+
+
+@router.get("/exam-coverage")
+def exam_coverage(
+    course_id: int | None = Query(default=None),
+    exam_type: str | None = Query(default=None, alias="exam", pattern="^(mids|finals)$"),
+    user: CurrentUser = Depends(require_teacher),
+    db: Db = Depends(get_db),
+):
+    """Which topics of the exam weeks every teacher of the course has taught.
+    Students' exam summaries and quizzes use only these common topics."""
+    allocations = academic.teacher_allocations(db, user.id)
+    if not allocations:
+        return {"courses": [], "course": None}
+    courses: dict[int, dict] = {}
+    for a in allocations:
+        courses.setdefault(a["course_id"], a)
+    a = courses.get(course_id) or next(iter(courses.values()))
+    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    window = exam.exam_window(session, exam_type, db, a["course_id"])
+    cov = exam.coverage(db, a["course_id"], a["session_id"], window)
+    return {
+        "courses": [{"id": str(c["course_id"]), "code": c["course_code"], "title": c["course_name"]} for c in courses.values()],
+        "course": {"id": str(a["course_id"]), "code": a["course_code"], "title": a["course_name"]},
+        "me": str(user.id),
+        **window,
+        **exam.coverage_payload(cov),
+    }
+
+
+MAX_EXAM_WEEK = exam.MAX_WEEK
+
+
+class ExamWeeksIn(BaseModel):
+    course_id: int
+    exam: str = Field(pattern="^(mids|finals)$")
+    from_week: int = Field(ge=1, le=MAX_EXAM_WEEK)
+    to_week: int = Field(ge=1, le=MAX_EXAM_WEEK)
+
+
+@router.put("/exam-weeks")
+def set_exam_weeks(body: ExamWeeksIn, user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
+    """Change which weeks an exam covers for the whole course (every section and
+    teacher). Setting the default weeks again (1-8 / 9-16) removes the change."""
+    a = next((x for x in academic.teacher_allocations(db, user.id) if x["course_id"] == body.course_id), None)
+    if not a:
+        raise HTTPException(403, "You don't teach this course.")
+    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    last = exam.max_week(session)
+    if body.from_week > body.to_week:
+        raise HTTPException(422, "The first week must be before the last week.")
+    if body.to_week > last:
+        raise HTTPException(422, f"This semester has {last} weeks.")
+    exam.set_weeks(db, a["course_id"], a["session_id"], body.exam, body.from_week, body.to_week, user.id)
+    return exam.exam_window(session, body.exam, db, a["course_id"])
+
+
+# ----------------------------------------------------------------- students (roster)
+
+
+@router.get("/students")
+def students(allocation_id: int | None = Query(default=None), user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
+    """Students of one of the teacher's sections with their quiz performance in that course."""
+    allocations = academic.teacher_allocations(db, user.id)
+    if not allocations:
+        return {"allocations": [], "allocation": None, "students": []}
+    a = next((x for x in allocations if x["allocation_id"] == allocation_id), allocations[0])
+    rows = db.all(
+        """
+        SELECT s.student_id, s.sname, s.roll_number, u.last_login_at,
+               (SELECT AVG(CAST(qa.total_score AS FLOAT) / NULLIF(q.total_questions, 0)) * 100
+                  FROM quiz_attempts qa JOIN quizzes q ON q.quiz_id = qa.quiz_id
+                 WHERE qa.student_id = s.student_id AND q.course_id = ? AND qa.finished_at IS NOT NULL) AS quiz_avg,
+               (SELECT COUNT(*) FROM quiz_attempts qa JOIN quizzes q ON q.quiz_id = qa.quiz_id
+                 WHERE qa.student_id = s.student_id AND q.course_id = ? AND qa.finished_at IS NOT NULL) AS quizzes,
+               (SELECT MAX(created_at) FROM study_activity sa WHERE sa.user_id = s.student_id AND sa.course_id = ?) AS last_active
+        FROM enrollments e
+        JOIN students s ON s.student_id = e.student_id
+        JOIN users u    ON u.user_id = s.student_id
+        WHERE e.allocation_id = ?
+        ORDER BY s.roll_number
+        """,
+        a["course_id"], a["course_id"], a["course_id"], a["allocation_id"],
+    )
+    weak = {}
+    for r in db.all(
+        "SELECT sp.student_id, t.topic_name FROM student_progress sp JOIN topics t ON t.topic_id = sp.topic_id "
+        "JOIN enrollments e ON e.student_id = sp.student_id AND e.allocation_id = ? WHERE sp.course_id = ? AND sp.is_weak_point = 1",
+        a["allocation_id"], a["course_id"],
+    ):
+        weak.setdefault(r["student_id"], []).append(r["topic_name"])
+    return {
+        "allocations": [
+            {"id": str(x["allocation_id"]), "label": f"{x['course_code']} · {academic.abbreviation(x['course_name'])} · Section {x['section_name']}"}
+            for x in allocations
+        ],
+        "allocation": {"id": str(a["allocation_id"]), "code": a["course_code"], "name": a["course_name"], "section": a["section_name"]},
+        "students": [
+            {
+                "id": str(r["student_id"]), "name": r["sname"], "roll_number": r["roll_number"],
+                "quiz_average_percent": None if r["quiz_avg"] is None else round(r["quiz_avg"]),
+                "quizzes_taken": r["quizzes"], "weak_topics": weak.get(r["student_id"], [])[:5],
+                "last_active_at": r["last_active"] or r["last_login_at"],
+            }
+            for r in rows
+        ],
+    }

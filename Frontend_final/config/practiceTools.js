@@ -1,6 +1,6 @@
 /** "Generate" tools on the Practice screen + icons per history item kind. */
 
-import { FileText, Layers, ListChecks } from "lucide-react";
+import { FileText, GraduationCap, Layers, ListChecks } from "lucide-react";
 import ROUTES from "./routes";
 
 export const PRACTICE_TOOLS = [
@@ -25,10 +25,18 @@ export const PRACTICE_TOOLS = [
     href: ROUTES.flashcards(),
     icon: Layers,
   },
+  {
+    id: "exam-prep",
+    title: "Exam Preparation",
+    description: "Mid-term or final prep from topics all your teachers covered.",
+    href: ROUTES.examPrep(),
+    icon: GraduationCap,
+  },
 ];
 
 export const PRACTICE_KIND = {
   summary: { icon: FileText, label: "Saved summary" },
   quiz: { icon: ListChecks, label: "Quiz attempt" },
   flashcards: { icon: Layers, label: "Flashcard set" },
+  exam_summary: { icon: GraduationCap, label: "Exam summary" },
 };

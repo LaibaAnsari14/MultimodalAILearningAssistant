@@ -190,6 +190,8 @@ export const materialsService = {
         name: f.name,
         mime: f.mime,
         url: ApiService.fileUrl(ENDPOINTS.materials.file(materialId, f.index)),
+        // Office files (.docx/.pptx) are converted to PDF on the server for in-app viewing.
+        previewUrl: f.previewable ? ApiService.fileUrl(ENDPOINTS.materials.preview(materialId, f.index)) : null,
       })),
     };
   },

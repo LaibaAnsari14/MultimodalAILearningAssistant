@@ -10,10 +10,10 @@ import authService from "@/services/authService";
 import { inter } from "@/lib/fonts";
 import BrandMark from "@/components/ui/BrandMark";
 
-function useActiveTeacherNav() {
+function useActiveNav(nav) {
   const pathname = usePathname() || "";
   const base = (href) => href.split("?")[0];
-  return TEACHER_NAV.find((item) =>
+  return nav.find((item) =>
     item.exact
       ? pathname === base(item.href)
       : pathname === base(item.href) ||
@@ -23,12 +23,16 @@ function useActiveTeacherNav() {
 }
 
 /**
- * Layout for teacher screens: desktop sidebar (with sign out),
- * mobile bottom tab bar (Dashboard · Tracker · Uploads · Profile).
+ * Layout for teacher (and admin) screens: desktop sidebar (with sign out),
+ * mobile bottom tab bar (items without `mobile: false`).
+ *
+ * @param {Array} [nav] - navigation items (default: TEACHER_NAV)
+ * @param {string} [roleLabel] - label under the logo (default: "Teacher")
  */
-export default function TeacherShell({ children }) {
+export default function TeacherShell({ children, nav = TEACHER_NAV, roleLabel = "Teacher" }) {
   const router = useRouter();
-  const activeId = useActiveTeacherNav();
+  const activeId = useActiveNav(nav);
+  const mobileNav = nav.filter((item) => item.mobile !== false);
 
   const signOut = async () => {
     await authService.signOut();
@@ -41,9 +45,9 @@ export default function TeacherShell({ children }) {
         <div className="px-2">
           <BrandMark />
         </div>
-        <p className="mt-1.5 px-2 text-[11px] font-bold uppercase tracking-wide text-curio-muted">Teacher</p>
-        <nav aria-label="Teacher" className="mt-7 flex-1 flex flex-col gap-1">
-          {TEACHER_NAV.map(({ id, label, href, icon: Icon }) => {
+        <p className="mt-1.5 px-2 text-[11px] font-bold uppercase tracking-wide text-curio-muted">{roleLabel}</p>
+        <nav aria-label={roleLabel} className="mt-7 flex-1 flex flex-col gap-1">
+          {nav.map(({ id, label, href, icon: Icon }) => {
             const active = id === activeId;
             return (
               <Link
@@ -73,11 +77,11 @@ export default function TeacherShell({ children }) {
       <div className="lg:pl-[248px] pb-[88px] lg:pb-0">{children}</div>
 
       <nav
-        aria-label="Teacher"
+        aria-label={roleLabel}
         className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur border-t border-[#E6E8F2] pb-[env(safe-area-inset-bottom)]"
       >
-        <ul className="max-w-[640px] mx-auto grid grid-cols-4 h-[64px]">
-          {TEACHER_NAV.map(({ id, label, href, icon: Icon }) => {
+        <ul className="max-w-[640px] mx-auto grid h-[64px]" style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }}>
+          {mobileNav.map(({ id, label, href, icon: Icon }) => {
             const active = id === activeId;
             return (
               <li key={id}>

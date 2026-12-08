@@ -51,8 +51,21 @@ class Settings:
 
     # --- LLM (Ollama) ---
     ollama_host = _env("OLLAMA_HOST", "http://localhost:11434")
-    ollama_model = _env("OLLAMA_MODEL", "qwen2.5:3b")
+    ollama_model = _env("OLLAMA_MODEL", "qwen2.5:7b")
     ollama_num_ctx = int(_env("OLLAMA_NUM_CTX", "8192"))
+
+    # --- Tutor language ---
+    # Script of the Urdu explanation for Urdu / Roman Urdu questions:
+    #   match (reply in the script the student used), roman (always Roman Urdu), urdu (always Urdu script)
+    tutor_urdu_script = _env("TUTOR_URDU_SCRIPT", "match").lower()
+    # Optional separate Ollama model for the Urdu conversion step (empty = OLLAMA_MODEL).
+    tutor_translation_model = _env("TUTOR_TRANSLATION_MODEL")
+
+    # --- Audio / image processing ---
+    # Whisper size for speech-to-text: tiny | base | small | medium (bigger = better Urdu, slower)
+    whisper_model = _env("WHISPER_MODEL", "small")
+    # Ollama vision model that describes diagrams and photos (empty = OCR only)
+    vision_model = _env("VISION_MODEL", "gemma3:4b")
 
     # --- Files ---
     upload_dir = Path(_env("UPLOAD_DIR", str(BACKEND_DIR / "uploads")))

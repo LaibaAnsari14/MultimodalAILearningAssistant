@@ -15,13 +15,15 @@ export const ROUTES = {
   home: "/home",
   materials: "/materials",
   tutor: "/tutor",
-  tutorHistory: "/tutor/history", // TODO
   practice: "/practice",
   progress: "/progress",
   summaryView: (id) => `/practice/summary/${encodeURIComponent(id)}`,
   quizPlay: (id) => `/practice/quiz/${encodeURIComponent(id)}`,
   quizResults: (id) => `/practice/quiz/${encodeURIComponent(id)}/results`,
   quizReview: (id) => `/practice/quiz/${encodeURIComponent(id)}/review`,
+  examPrep: (courseId, exam) =>
+    `/exam-prep${courseId || exam ? `?${new URLSearchParams({ ...(courseId ? { course: courseId } : {}), ...(exam ? { exam } : {}) })}` : ""}`,
+  examSummary: (id) => `/exam-prep/summary/${encodeURIComponent(id)}`,
   flashcardsStudy: (id) => `/practice/flashcards/${encodeURIComponent(id)}`,
   upload: "/upload",
   uploadFor: (courseId) => `/upload?course=${encodeURIComponent(courseId)}`,
@@ -31,7 +33,9 @@ export const ROUTES = {
   practiceHistoryItem: (kind, id) =>
     kind === "quiz"
       ? `/practice/quiz/${encodeURIComponent(id)}/results`
-      : `/practice/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      : kind === "exam_summary"
+        ? `/exam-prep/summary/${encodeURIComponent(id)}`
+        : `/practice/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
   notifications: "/notifications",
   search: "/search",
   bookmarks: "/bookmarks",
@@ -65,6 +69,9 @@ export const ROUTES = {
     home: "/teacher",
     tracker: (allocationId) => `/teacher/tracker${allocationId ? `?allocation=${encodeURIComponent(allocationId)}` : ""}`,
     upload: (offeredId) => `/teacher/upload${offeredId ? `?course=${encodeURIComponent(offeredId)}` : ""}`,
+    materials: (tab) => `/teacher/materials${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
+    exam: (courseId) => `/teacher/exam${courseId ? `?course=${encodeURIComponent(courseId)}` : ""}`,
+    students: (allocationId) => `/teacher/students${allocationId ? `?allocation=${encodeURIComponent(allocationId)}` : ""}`,
     processing: (materialId) => `/teacher/materials/${encodeURIComponent(materialId)}`,
     review: (materialId) => `/teacher/reviews/${encodeURIComponent(materialId)}`,
     notifications: "/teacher/notifications",
@@ -73,13 +80,24 @@ export const ROUTES = {
     settings: "/teacher/profile",
   },
 
+  // Admin side (app/(admin)/admin/...)
+  admin: {
+    home: "/admin",
+    users: (role) => `/admin/users${role ? `?role=${encodeURIComponent(role)}` : ""}`,
+    courses: "/admin/courses",
+    section: (allocationId) => `/admin/sections/${encodeURIComponent(allocationId)}`,
+    sessions: "/admin/sessions",
+    materials: "/admin/materials",
+    exam: (courseId) => `/admin/exam${courseId ? `?course=${encodeURIComponent(courseId)}` : ""}`,
+  },
+
   // Flow destinations
   afterSplash: "/onboarding",
   afterOnboarding: "/sign-in", // Skip or "Continue to sign in"
   afterSignIn: "/home",
   afterSignOut: "/sign-in",
   /** Landing page for a signed-in user's role. */
-  homeFor: (role) => (role === "teacher" ? "/teacher" : "/home"),
+  homeFor: (role) => (role === "teacher" ? "/teacher" : role === "admin" ? "/admin" : "/home"),
 };
 
 export default ROUTES;

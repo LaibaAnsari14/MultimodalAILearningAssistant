@@ -22,6 +22,13 @@ const ACCEPT = ".pdf,.ppt,.pptx,.doc,.docx,audio/*,image/*";
 const MAX_WEEKS = 20;
 const ALL_SECTIONS = "all";
 
+/** "AI-WK-1-Lec-1-2" -> "1", "Wk03 Supervised" -> "3", "Week 12" -> "12" (same rule as the backend). */
+function weekFromName(name) {
+  const match = /(?:\bweek|\bwk)[\s\-_.]*0*(\d{1,2})(?!\d)/i.exec(name ?? "");
+  const week = match ? Number(match[1]) : 0;
+  return week >= 1 && week <= MAX_WEEKS ? String(week) : "";
+}
+
 function kindFor(file) {
   if (file.type.startsWith("audio/")) return "audio";
   if (file.type.startsWith("video/")) return "video";
@@ -47,6 +54,7 @@ export default function TeacherUploadScreen() {
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("idle"); // idle | uploading | done
   const [formError, setFormError] = useState("");
+  const [weekMissing, setWeekMissing] = useState(false);
   const inputRef = useRef(null);
 
   const course = useMemo(() => data?.courses.find((c) => c.offeredId === offeredId), [data, offeredId]);
@@ -65,11 +73,21 @@ export default function TeacherUploadScreen() {
     setFile(f);
     setFormError("");
     if (!title) setTitle(f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " "));
+    if (!weekNo) {
+      const guess = weekFromName(title || f.name);
+      setWeekNo(guess);
+      if (guess) setWeekMissing(false);
+    }
   };
 
   const submit = async () => {
     if (!course || !file || status === "uploading") {
       if (!file) setFormError("Choose a lecture file to upload.");
+      return;
+    }
+    if (!weekNo) {
+      setWeekMissing(true);
+      setFormError("Choose the week this material belongs to, so it appears in the Topic Tracker.");
       return;
     }
     setStatus("uploading");
@@ -79,7 +97,7 @@ export default function TeacherUploadScreen() {
         {
           offeredId: course.offeredId,
           allocationId: section === ALL_SECTIONS ? "" : section,
-          weekNo: weekNo ? Number(weekNo) : undefined,
+          weekNo: Number(weekNo),
           title: title.trim(),
           type: kindFor(file),
           files: [file],
@@ -147,8 +165,9 @@ export default function TeacherUploadScreen() {
                 options={Array.from({ length: MAX_WEEKS }, (_, i) => ({ value: String(i + 1), label: `Week ${i + 1}` }))}
                 placeholder="—"
                 value={weekNo}
-                onChange={setWeekNo}
+                onChange={(v) => (setWeekNo(v), setWeekMissing(false), setFormError(""))}
                 disabled={busy}
+                error={weekMissing ? "Required" : ""}
               />
               <div className="-mt-0.5">
                 <TextField id="upload-title" label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Wk03 Supervised Learning" disabled={busy} />

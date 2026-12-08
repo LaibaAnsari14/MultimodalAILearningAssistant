@@ -73,7 +73,8 @@ def catalog(user: CurrentUser = Depends(require_student), db: Db = Depends(get_d
     for a in allocations:
         rows = db.all(
             f"SELECT m.material_id, m.title FROM materials m WHERE {academic.STUDENT_VISIBLE_SQL} "
-            "AND m.processing_status = 'indexed' AND m.file_type NOT IN ('audio', 'video') ORDER BY m.upload_date DESC",
+            "AND m.processing_status = 'indexed' "
+            "AND EXISTS (SELECT 1 FROM document_chunks dc WHERE dc.material_id = m.material_id) ORDER BY m.upload_date DESC",
             a["allocation_id"], a["offered_id"], user.id,
         )
         materials += [{"id": str(r["material_id"]), "title": r["title"], "course_id": str(a["course_id"])} for r in rows]
@@ -98,8 +99,17 @@ def history(user: CurrentUser = Depends(require_student), db: Db = Depends(get_d
         "FROM flashcard_decks d WHERE d.user_id = ? ORDER BY d.created_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
         user.id,
     )
+    exam_summaries = db.all(
+        "SELECT s.exam_summary_id, s.exam_type, s.generated_at, c.course_name FROM exam_summaries s "
+        "JOIN courses c ON c.course_id = s.course_id WHERE s.user_id = ? "
+        "ORDER BY s.generated_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
+        user.id,
+    )
     items = (
         [{"id": str(s["summary_id"]), "kind": "summary", "title": s["title"], "score": None, "total": None, "created_at": s["generated_at"]} for s in summaries]
+        + [{"id": str(s["exam_summary_id"]), "kind": "exam_summary",
+            "title": f"{academic.abbreviation(s['course_name'])} {'mid-term' if s['exam_type'] == 'mids' else 'final'} exam summary",
+            "score": None, "total": None, "created_at": s["generated_at"]} for s in exam_summaries]
         + [{"id": str(q["quiz_id"]), "kind": "quiz", "title": re.sub(r"\s+Quiz$", "", q["title"]), "score": int(q["total_score"] or 0),
             "total": q["total_questions"], "created_at": q["finished_at"]} for q in quizzes]
         + [{"id": str(d["deck_id"]), "kind": "flashcards", "title": d["title"], "score": None, "total": d["cards"], "created_at": d["created_at"]} for d in decks]

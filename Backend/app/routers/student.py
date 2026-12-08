@@ -26,13 +26,30 @@ def study_minutes(db: Db, user_id: int, since: datetime | None = None) -> int:
     return round((seconds or 0) / 60)
 
 
+# Learning activities that count towards the streak and the weekly "sessions":
+# a finished quiz, a generated summary (material or exam summary) or a generated
+# flashcard deck. Params: user_id x LEARNING_ACTIVITY_PARAMS. Columns: d (date), kind.
+LEARNING_ACTIVITY_SQL = """
+    SELECT CAST(finished_at AS DATE) AS d, 'quiz' AS kind, finished_at AS at
+      FROM quiz_attempts   WHERE student_id = ? AND finished_at IS NOT NULL
+    UNION ALL
+    SELECT CAST(generated_at AS DATE), 'summary', generated_at
+      FROM summaries       WHERE user_id = ?
+    UNION ALL
+    SELECT CAST(created_at AS DATE), 'flashcards', created_at
+      FROM flashcard_decks WHERE user_id = ?
+    UNION ALL
+    SELECT CAST(generated_at AS DATE), 'summary', generated_at
+      FROM exam_summaries  WHERE user_id = ?
+"""
+LEARNING_ACTIVITY_PARAMS = 4  # user_id is passed once per SELECT above
+
+
 def streak_days(db: Db, user_id: int) -> int:
-    days = db.all(
-        "SELECT DISTINCT CAST(created_at AS DATE) AS d FROM study_activity WHERE user_id = ? "
-        "AND created_at >= DATEADD(day, -60, SYSDATETIME()) ORDER BY d DESC",
-        user_id,
-    )
-    active = {date.fromisoformat(r["d"][:10]) for r in days}
+    """Consecutive days (ending today, or yesterday if nothing yet today) with at least
+    one learning activity: a finished quiz, a summary or a flashcard deck."""
+    days = db.all(f"SELECT DISTINCT d FROM ({LEARNING_ACTIVITY_SQL}) a", *[user_id] * LEARNING_ACTIVITY_PARAMS)
+    active = {date.fromisoformat(str(r["d"])[:10]) for r in days}
     day = date.today() if date.today() in active else date.today() - timedelta(days=1)
     streak = 0
     while day in active:

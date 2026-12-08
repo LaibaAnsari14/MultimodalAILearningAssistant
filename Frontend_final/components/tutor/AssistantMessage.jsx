@@ -1,12 +1,17 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { BookOpenText } from "lucide-react";
+import { BookOpenText, GraduationCap, Info, Languages, Quote } from "lucide-react";
 import ROUTES from "@/config/routes";
 
 /**
  * AI tutor reply, rendered from typed blocks. Text blocks share one card;
  * each figure gets its own card below. Unknown block types are skipped, so
  * the backend can add new ones safely.
+ *
+ * Urdu / Roman Urdu questions get extra blocks: "translation" (the English
+ * question used to search the notes), Urdu heading/paragraph (lang/dir set),
+ * "definition" (English definition from the notes) and "exam_answer" (how to
+ * write the answer in a quiz or exam).
  *
  * @param {import("@/services/tutorService").TutorMessage} message
  */
@@ -20,24 +25,68 @@ export default function AssistantMessage({ message }) {
       {textBlocks.length > 0 && (
         <article className="rounded-[18px] bg-white border border-[#E6E8F2] px-4 py-4 lg:px-6 lg:py-5 shadow-[0_8px_24px_-16px_rgba(27,29,74,0.25)]">
           {textBlocks.map((b, i) => {
+            const rtl = b.dir === "rtl";
+            if (b.type === "translation")
+              return (
+                <p key={i} className="mb-2.5 flex items-start gap-1.5 text-[11.5px] lg:text-[12.5px] leading-[17px] text-curio-muted">
+                  <Languages className="w-[14px] h-[14px] mt-[1px] flex-shrink-0 text-curio-accent" strokeWidth={2} aria-hidden="true" />
+                  <span>
+                    Asked in <span className="font-semibold text-curio-ink">{b.language}</span> · searched your notes as: “{b.text}”
+                  </span>
+                </p>
+              );
             if (b.type === "heading")
               return (
-                <h2 key={i} className="text-[18.5px] leading-[24px] lg:text-[21px] lg:leading-[28px] text-curio-ink">
+                <h2
+                  key={i}
+                  lang={b.lang}
+                  dir={b.dir}
+                  className={`text-[18.5px] leading-[24px] lg:text-[21px] lg:leading-[28px] text-curio-ink ${rtl ? "text-right leading-[34px] lg:leading-[38px]" : ""}`}
+                >
                   {b.text}
                 </h2>
               );
             if (b.type === "paragraph")
               return (
-                <p key={i} className="mt-1.5 text-[15.5px] leading-[24px] lg:text-[16.5px] lg:leading-[26px] text-curio-ink/90">
+                <p
+                  key={i}
+                  lang={b.lang}
+                  dir={b.dir}
+                  className={`mt-1.5 text-[15.5px] leading-[24px] lg:text-[16.5px] lg:leading-[26px] text-curio-ink/90 ${rtl ? "text-right text-[17px] leading-[32px] lg:text-[18px] lg:leading-[34px]" : ""}`}
+                >
                   {b.text}
                 </p>
               );
+            if (b.type === "definition" || b.type === "exam_answer") {
+              const exam = b.type === "exam_answer";
+              const Icon = exam ? GraduationCap : Quote;
+              return (
+                <div
+                  key={i}
+                  lang="en"
+                  className={`mt-3 rounded-[12px] px-3.5 py-2.5 lg:px-4 lg:py-3 border ${exam ? "bg-[#EEF7EE] border-[#CFE8CF]" : "bg-[#F1F2FC] border-[#DCDFF5]"}`}
+                >
+                  <p className={`flex items-center gap-1.5 text-[11px] lg:text-[12px] font-bold uppercase tracking-wide ${exam ? "text-[#2D7A3A]" : "text-curio-accent"}`}>
+                    <Icon className="w-[13px] h-[13px]" strokeWidth={2.2} aria-hidden="true" />
+                    {b.label}
+                  </p>
+                  <p className="mt-1 text-[14px] lg:text-[15px] leading-[21px] lg:leading-[23px] text-curio-ink">{b.text}</p>
+                </div>
+              );
+            }
             if (b.type === "formula")
               return (
                 <div key={i} className="mt-3 rounded-[12px] bg-[#E4E6F8] px-3.5 py-2.5 lg:px-4 lg:py-3">
                   <p className="font-mono text-[15px] lg:text-[17px] font-bold text-curio-accent">{b.expression}</p>
                   {b.legend && <p className="mt-0.5 text-[11px] lg:text-[12px] text-curio-muted">{b.legend}</p>}
                 </div>
+              );
+            if (b.type === "notice")
+              return (
+                <p key={i} role="note" lang={b.lang} dir={b.dir} className="mt-3 flex gap-2 rounded-[12px] bg-[#FFF6E5] border border-[#F5DFB3] px-3.5 py-2.5 text-[12.5px] lg:text-[13.5px] leading-[19px] text-[#8A5A00]">
+                  <Info className="w-[15px] h-[15px] mt-[2px] flex-shrink-0" strokeWidth={2} aria-hidden="true" />
+                  <span>{b.text}</span>
+                </p>
               );
             return null;
           })}

@@ -44,6 +44,7 @@ export const progressService = {
       quizByDay: raw.quiz_by_day,
       subjects: raw.subjects,
       sessionsCount: raw.sessions_count ?? 0,
+      sessionsBreakdown: raw.sessions_breakdown ?? { quiz: 0, summary: 0, flashcards: 0 },
       topics: raw.topics.map((t) => ({
         id: t.id,
         name: t.name,

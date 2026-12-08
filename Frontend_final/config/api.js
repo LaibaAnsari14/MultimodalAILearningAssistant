@@ -93,11 +93,19 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  * flashcards.deck   GET -> { id, material_title, cards: [{ id, front, back, explanation,
  *                            source: { label, material_id, page } | null }] }
  *
- * tutor.conversation GET ?course_id= -> { course: { id, title }, messages: [Message] }
- * tutor.send POST multipart: course_id, text, files[] -> { messages: [Message] }  (user echo + reply)
+ * tutor.courses      GET -> { courses: [{ id, title, abbreviation,
+ *                       lectures: [{ id, week_no, title, topics: [{ id, title }] }] }] }
+ * tutor.conversation GET ?course_id=&thread_id= -> { course: { id, title }, thread_id | null,
+ *                       scope: { lecture_id, topic_id, label }, messages: [Message] }
+ *                       (no thread_id = empty new chat for the course)
+ * tutor.threads      GET ?course_id= -> { threads: [{ id, title, course: { id, title },
+ *                       scope: { lecture_id, topic_id, label }, message_count, updated_at }] }
+ * tutor.thread       DELETE -> { ok }
+ * tutor.send POST multipart: course_id, thread_id, lecture_id, topic_id, text, files[]
+ *                       -> { thread_id, messages: [Message] }  (user echo + reply)
  *   Message = { id, role: "user"|"assistant", text | null,
  *     attachments: [{ id, kind: "image"|"audio"|"file", url, name }],
- *     blocks: [ { type: "heading"|"paragraph", text }
+ *     blocks: [ { type: "heading"|"paragraph"|"notice", text }
  *             | { type: "formula", expression, legend }
  *             | { type: "figure", image_url, tag, caption, source: { label, material_id, page } }
  *             | { type: "citation", label, material_id, page } ] }
@@ -139,6 +147,7 @@ export const ENDPOINTS = {
     upload: "/students/me/materials",
     meta: (materialId) => `/materials/${encodeURIComponent(materialId)}`,
     file: (materialId, index = 0) => `/materials/${encodeURIComponent(materialId)}/file?index=${index}`,
+    preview: (materialId, index = 0) => `/materials/${encodeURIComponent(materialId)}/preview?index=${index}`,
     status: (materialId) => `/materials/${encodeURIComponent(materialId)}/status`,
   },
   practice: {
@@ -158,12 +167,23 @@ export const ENDPOINTS = {
     result: (id) => `/students/me/quizzes/${encodeURIComponent(id)}/result`,
     review: (id) => `/students/me/quizzes/${encodeURIComponent(id)}/review`,
   },
+  examPrep: {
+    overview: (courseId, exam) =>
+      `/students/me/exam-prep?${new URLSearchParams({ ...(courseId ? { course_id: courseId } : {}), ...(exam ? { exam } : {}) })}`,
+    summaries: "/students/me/exam-prep/summaries",
+    summary: (id) => `/students/me/exam-prep/summaries/${encodeURIComponent(id)}`,
+    quizzes: "/students/me/exam-prep/quizzes",
+  },
   flashcards: {
     create: "/students/me/flashcards",
     deck: (id) => `/students/me/flashcards/${encodeURIComponent(id)}`,
   },
   tutor: {
-    conversation: (courseId) => `/students/me/tutor?course_id=${encodeURIComponent(courseId)}`,
+    courses: "/students/me/tutor/courses",
+    conversation: (courseId, threadId) =>
+      `/students/me/tutor?course_id=${encodeURIComponent(courseId ?? "")}${threadId ? `&thread_id=${encodeURIComponent(threadId)}` : ""}`,
+    threads: (courseId) => `/students/me/tutor/threads${courseId ? `?course_id=${encodeURIComponent(courseId)}` : ""}`,
+    thread: (threadId) => `/students/me/tutor/threads/${encodeURIComponent(threadId)}`,
     send: "/students/me/tutor/messages",
   },
   progress: (weekStart) => `/students/me/progress${weekStart ? `?week_start=${weekStart}` : ""}`,
@@ -185,6 +205,11 @@ export const ENDPOINTS = {
       `/teachers/me/allocations/${encodeURIComponent(allocationId)}/topics/${encodeURIComponent(topicId)}`,
     upload: "/teachers/me/materials",
     materials: "/teachers/me/materials",
+    material: (id) => `/teachers/me/materials/${encodeURIComponent(id)}`,
+    examCoverage: (courseId, exam) =>
+      `/teachers/me/exam-coverage?${new URLSearchParams({ ...(courseId ? { course_id: courseId } : {}), ...(exam ? { exam } : {}) })}`,
+    examWeeks: "/teachers/me/exam-weeks",
+    students: (allocationId) => `/teachers/me/students${allocationId ? `?allocation_id=${encodeURIComponent(allocationId)}` : ""}`,
     uploadRequests: "/teachers/me/upload-requests",
     uploadRequest: (id) => `/teachers/me/upload-requests/${encodeURIComponent(id)}`,
     review: (id) => `/teachers/me/upload-requests/${encodeURIComponent(id)}/review`,
@@ -193,6 +218,29 @@ export const ENDPOINTS = {
       markRead: (id) => `/teachers/me/notifications/${encodeURIComponent(id)}/read`,
       markAllRead: "/teachers/me/notifications/read-all",
     },
+  },
+  admin: {
+    overview: "/admin/overview",
+    departments: "/admin/departments",
+    users: (params = {}) => `/admin/users?${new URLSearchParams(params)}`,
+    createUser: "/admin/users",
+    user: (id) => `/admin/users/${encodeURIComponent(id)}`,
+    userPassword: (id) => `/admin/users/${encodeURIComponent(id)}/password`,
+    sessions: "/admin/sessions",
+    activateSession: (id) => `/admin/sessions/${encodeURIComponent(id)}/activate`,
+    courses: (sessionId) => `/admin/courses${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`,
+    createCourse: "/admin/courses",
+    course: (id) => `/admin/courses/${encodeURIComponent(id)}`,
+    offerings: "/admin/offerings",
+    allocations: "/admin/allocations",
+    allocation: (id) => `/admin/allocations/${encodeURIComponent(id)}`,
+    allocationStudents: (id) => `/admin/allocations/${encodeURIComponent(id)}/students`,
+    allocationStudent: (id, studentId) =>
+      `/admin/allocations/${encodeURIComponent(id)}/students/${encodeURIComponent(studentId)}`,
+    materials: (params = {}) => `/admin/materials?${new URLSearchParams(params)}`,
+    material: (id) => `/admin/materials/${encodeURIComponent(id)}`,
+    examCoverage: (courseId, exam) =>
+      `/admin/exam-coverage?${new URLSearchParams({ ...(courseId ? { course_id: courseId } : {}), ...(exam ? { exam } : {}) })}`,
   },
   onboarding: {
     slides: "/onboarding/slides",

@@ -36,9 +36,9 @@ export default function PracticeScreen() {
         <h2 id="generate-heading" className="text-[17px] lg:text-[19px] font-bold text-curio-ink">
           Generate
         </h2>
-        <p className="mt-0.5 text-[12px] lg:text-[13px] text-curio-muted">Create new summaries and quizzes from your notes.</p>
+        <p className="mt-0.5 text-[12px] lg:text-[13px] text-curio-muted">Create summaries, quizzes and exam prep from your notes.</p>
 
-        <div className="mt-3 grid gap-3 lg:grid-cols-3 lg:gap-4">
+        <div className="mt-3 grid gap-3 lg:grid-cols-2 lg:gap-4">
           {PRACTICE_TOOLS.map(({ id, title, description, href, icon: Icon }, i) => (
             <Link
               key={id}

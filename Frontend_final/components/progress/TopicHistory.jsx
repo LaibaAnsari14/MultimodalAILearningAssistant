@@ -22,20 +22,28 @@ function detail(t) {
 /**
  * "Topic & revision history" list.
  * @param {import("@/services/progressService").Progress["topics"]} topics
- * @param {number} sessionsCount
+ * @param {number} sessionsCount - learning sessions this week (quizzes finished + summaries + flashcard decks)
+ * @param {{quiz: number, summary: number, flashcards: number}} [sessionsBreakdown]
  */
-export default function TopicHistory({ topics, sessionsCount, style }) {
+export default function TopicHistory({ topics, sessionsCount, sessionsBreakdown, style }) {
+  const b = sessionsBreakdown ?? { quiz: 0, summary: 0, flashcards: 0 };
+  const breakdown = `This week: ${b.quiz} ${b.quiz === 1 ? "quiz" : "quizzes"}, ${b.summary} ${b.summary === 1 ? "summary" : "summaries"}, ${b.flashcards} flashcard ${b.flashcards === 1 ? "deck" : "decks"}`;
   return (
     <Card className="px-3.5 pt-3.5 pb-2.5 lg:px-5 lg:pt-4 motion-safe:animate-fadeUp" style={style}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-[17px] lg:text-[19px] text-curio-ink">Topic & revision history</h2>
-        <span className="px-2.5 py-0.5 rounded-full bg-[#E1E3FA] text-curio-accent text-[10.5px] font-bold uppercase tracking-wide">
-          {sessionsCount} sessions
+        <span
+          title={breakdown}
+          aria-label={`${sessionsCount} learning ${sessionsCount === 1 ? "session" : "sessions"}. ${breakdown}`}
+          className="px-2.5 py-0.5 rounded-full bg-[#E1E3FA] text-curio-accent text-[10.5px] font-bold uppercase tracking-wide cursor-help"
+        >
+          {sessionsCount} {sessionsCount === 1 ? "session" : "sessions"}
         </span>
       </div>
+      <p className="mt-0.5 text-[11px] text-curio-muted">{breakdown}</p>
 
       {topics.length === 0 ? (
-        <p className="py-4 text-[13px] text-curio-muted">No topics reviewed this week.</p>
+        <p className="py-4 text-[13px] text-curio-muted">No topics practised in quizzes this week.</p>
       ) : (
         <ul className="mt-2">
           {topics.map((t) => {

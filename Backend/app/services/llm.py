@@ -16,21 +16,27 @@ log = logging.getLogger("curio.llm")
 _client = Client(host=settings.ollama_host)
 
 
+def client() -> Client:
+    """The shared Ollama client (used directly for image input)."""
+    return _client
+
+
 def _options(temperature: float) -> dict:
     return {"num_ctx": settings.ollama_num_ctx, "temperature": temperature}
 
 
-def chat_text(system: str, user: str, temperature: float = 0.3) -> str:
+def chat_text(system: str, user: str, temperature: float = 0.3, model: str | None = None) -> str:
     try:
         response = _client.chat(
-            model=settings.ollama_model,
+            model=model or settings.ollama_model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             options=_options(temperature),
         )
     except Exception as exc:  # connection refused, model missing, ...
         log.exception("Ollama request failed")
         raise HTTPException(503, f"The AI model is unavailable. Make sure Ollama is running ({exc}).")
-    return response["message"]["content"].strip()
+    # Reasoning models (e.g. qwen3) may put their thinking in <think>...</think>; keep only the reply.
+    return re.sub(r"<think>.*?</think>", "", response["message"]["content"], flags=re.S).strip()
 
 
 def _parse_json(text: str):
