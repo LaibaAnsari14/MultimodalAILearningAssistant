@@ -17,8 +17,16 @@ Common topics
   (covered_topics, per section). A topic is *common* when EVERY teacher of the
   course has marked it taught in at least one of their sections. A topic is a
   sub-topic of a week lecture, or the lecture itself if it has no sub-topics.
-  Exam summaries and quizzes are generated only from common topics, so they
-  fit every section's exam.
+  By default an exam covers the common topics of its weeks.
+
+Topic changes (table exam_topic_overrides)
+  Any teacher of the course can include or exclude single topics or whole
+  lectures for an exam, from any week: e.g. add week 4 (or one topic of it)
+  to the final, or drop a topic from the mid-term. A change is stored only
+  when it differs from the default, and applies to every section.
+
+Exam topics = (common topics of the exam weeks) + included - excluded.
+Exam summaries, quizzes and shared materials use only the exam topics.
 """
 
 from ..db import Db
@@ -115,15 +123,31 @@ def course_teachers(db: Db, course_id: int, session_id: int) -> list[dict]:
 # ----------------------------------------------------------------- coverage
 
 
+def topic_overrides(db: Db, course_id: int, session_id: int, exam: str) -> dict[int, bool]:
+    """{topic_id: included} for the topics a teacher included or excluded for this exam."""
+    rows = db.all(
+        "SELECT topic_id, included FROM exam_topic_overrides WHERE course_id = ? AND session_id = ? AND exam_type = ?",
+        course_id, session_id, exam,
+    )
+    return {r["topic_id"]: bool(r["included"]) for r in rows}
+
+
 def coverage(db: Db, course_id: int, session_id: int, window: dict) -> dict:
-    """Lectures in the exam window with, for every topic, which teachers taught it.
+    """Lectures of the exam with, for every topic, which teachers taught it and
+    whether it is in the exam.
+
+    A topic (sub-topic, or a lecture without sub-topics) is in the exam when it
+    is common and in the exam weeks, unless a teacher included / excluded it.
 
     Returns {
       teachers: [{id, name, sections, taught_count}],
-      lectures: [{id, week_no, title, status: common|partial|none, topics: [{id, title, common, taught_by}], ...}],
-      common_unit_ids: topic ids that are common (sub-topics, or lectures without sub-topics),
-      full_lecture_ids: lectures whose every topic is common,
-      lecture_ids_with_common: lectures with at least one common topic,
+      lectures: lectures in the exam weeks, plus lectures from other weeks with
+                an included topic: [{id, week_no, title, status, in_window, included_count, topics: [...]}],
+      other_lectures: lectures outside the exam weeks with nothing included (can be added),
+      exam_unit_ids: ids of the topics in the exam,
+      full_lecture_ids: lectures whose every topic is in the exam,
+      lecture_ids_with_exam_topics: lectures with at least one topic in the exam,
+      defaults: {topic_id: in the exam without any teacher change},
     }
     """
     teachers = course_teachers(db, course_id, session_id)
@@ -139,63 +163,122 @@ def coverage(db: Db, course_id: int, session_id: int, window: dict) -> dict:
 
     names = {t["id"]: t["name"] for t in teachers}
     all_teachers = set(names)
+    overrides = topic_overrides(db, course_id, session_id, window["exam"])
+    defaults: dict[int, bool] = {}
 
-    def unit(topic: dict) -> dict:
+    def unit(topic: dict, in_window: bool) -> dict:
         by = taught.get(topic["topic_id"], set())
+        common = bool(all_teachers) and all_teachers <= by
+        default = in_window and common
+        included = overrides.get(topic["topic_id"], default)
+        defaults[topic["topic_id"]] = default
         return {
-            "id": topic["topic_id"], "title": topic["topic_name"],
-            "common": bool(all_teachers) and all_teachers <= by,
+            "id": topic["topic_id"], "title": topic["topic_name"], "common": common, "included": included,
+            "change": None if included == default else ("added" if included else "removed"),
             "taught_by": [names[i] for i in sorted(by) if i in names],
         }
 
-    topics = [t for t in academic.course_topics(db, course_id, session_id) if window["from_week"] <= t["week_no"] <= window["to_week"]]
-    lectures, common_units, full, with_common = [], [], [], []
+    topics = academic.course_topics(db, course_id, session_id)
+    lectures, others, exam_units, full, with_exam = [], [], [], [], []
     for p in (t for t in topics if t["parent_topic_id"] is None):
-        children = [unit(c) for c in topics if c["parent_topic_id"] == p["topic_id"]]
-        units = children or [unit(p)]
+        in_window = window["from_week"] <= p["week_no"] <= window["to_week"]
+        children = [unit(c, in_window) for c in topics if c["parent_topic_id"] == p["topic_id"]]
+        own = unit(p, in_window)
+        units = children or [own]
         common = [u for u in units if u["common"]]
+        included = [u for u in units if u["included"]]
         status = "common" if len(common) == len(units) else "partial" if common else "none"
-        common_units += [u["id"] for u in common]
-        if common:
-            with_common.append(p["topic_id"])
-        if status == "common":
-            full.append(p["topic_id"])
-        lectures.append({
+        lecture = {
             "id": p["topic_id"], "week_no": p["week_no"], "title": p["topic_name"], "status": status,
-            "common_count": len(common), "topic_count": len(units),
-            "taught_by": unit(p)["taught_by"] if not children else sorted({n for u in children for n in u["taught_by"]}),
+            "in_window": in_window, "common_count": len(common), "topic_count": len(units),
+            "included_count": len(included),
+            "included": own["included"] if not children else len(included) == len(units),
+            "change": own["change"] if not children else None,
+            "taught_by": own["taught_by"] if not children else sorted({n for u in children for n in u["taught_by"]}),
             "topics": children,
-        })
+        }
+        if not in_window and not included:
+            others.append(lecture)
+            continue
+        lectures.append(lecture)
+        exam_units += [u["id"] for u in included]
+        if included:
+            with_exam.append(p["topic_id"])
+        if len(included) == len(units):
+            full.append(p["topic_id"])
 
     for t in teachers:
         t["taught_count"] = sum(1 for tid, by in taught.items() if t["id"] in by)
     return {
-        "teachers": teachers, "lectures": lectures, "common_unit_ids": common_units,
-        "full_lecture_ids": full, "lecture_ids_with_common": with_common,
+        "teachers": teachers, "lectures": lectures, "other_lectures": others, "exam_unit_ids": exam_units,
+        "full_lecture_ids": full, "lecture_ids_with_exam_topics": with_exam, "defaults": defaults,
     }
 
 
-def coverage_payload(cov: dict) -> dict:
-    """JSON shape shared by the student, teacher and admin exam screens."""
+def set_topics(db: Db, course_id: int, session_id: int, window: dict, topic_ids: list[int], include: bool, user_id: int) -> None:
+    """Include or exclude topics for one exam (all sections). A lecture id stands for
+    all its sub-topics. A change that matches the default is removed instead."""
+    cov = coverage(db, course_id, session_id, window)
+    children: dict[int, list[int]] = {}
+    for l in cov["lectures"] + cov["other_lectures"]:
+        children[l["id"]] = [t["id"] for t in l["topics"]] or [l["id"]]
+    units = {u for tid in topic_ids for u in children.get(tid, [tid])}
+    unknown = units - cov["defaults"].keys()
+    if unknown:
+        raise ValueError("Some topics don't belong to this course.")
+    for u in units:
+        db.execute(
+            "DELETE FROM exam_topic_overrides WHERE course_id = ? AND session_id = ? AND exam_type = ? AND topic_id = ?",
+            course_id, session_id, window["exam"], u,
+        )
+        if include != cov["defaults"][u]:
+            db.execute(
+                "INSERT INTO exam_topic_overrides (course_id, session_id, exam_type, topic_id, included, updated_by) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                course_id, session_id, window["exam"], u, 1 if include else 0, user_id,
+            )
+
+
+def reset_topics(db: Db, course_id: int, session_id: int, exam: str) -> None:
+    db.execute("DELETE FROM exam_topic_overrides WHERE course_id = ? AND session_id = ? AND exam_type = ?", course_id, session_id, exam)
+
+
+def _lecture_payload(l: dict) -> dict:
     return {
+        "id": str(l["id"]), "week_no": l["week_no"], "title": l["title"], "status": l["status"],
+        "in_window": l["in_window"], "common_count": l["common_count"], "topic_count": l["topic_count"],
+        "included_count": l["included_count"], "included": l["included"], "change": l["change"],
+        "taught_by": l["taught_by"],
+        "topics": [
+            {"id": str(t["id"]), "title": t["title"], "common": t["common"], "included": t["included"],
+             "change": t["change"], "taught_by": t["taught_by"]}
+            for t in l["topics"]
+        ],
+    }
+
+
+def coverage_payload(cov: dict, editable: bool = False) -> dict:
+    """JSON shape shared by the student, teacher and admin exam screens.
+    editable adds the lectures of other weeks a teacher can add to the exam."""
+    units = [t for l in cov["lectures"] for t in (l["topics"] or [l])]
+    payload = {
         "teachers": [
             {"id": str(t["id"]), "name": t["name"], "sections": t["sections"], "taught_count": t["taught_count"]}
             for t in cov["teachers"]
         ],
-        "lectures": [
-            {
-                "id": str(l["id"]), "week_no": l["week_no"], "title": l["title"], "status": l["status"],
-                "common_count": l["common_count"], "topic_count": l["topic_count"], "taught_by": l["taught_by"],
-                "topics": [{"id": str(t["id"]), "title": t["title"], "common": t["common"], "taught_by": t["taught_by"]} for t in l["topics"]],
-            }
-            for l in cov["lectures"]
-        ],
-        "common_topics_count": len(cov["common_unit_ids"]),
+        "lectures": [_lecture_payload(l) for l in cov["lectures"]],
+        "exam_topics_count": len(cov["exam_unit_ids"]),
+        "common_topics_count": sum(l["common_count"] for l in cov["lectures"] if l["in_window"]),
+        "added_count": sum(1 for u in units if u["change"] == "added"),
+        "removed_count": sum(1 for u in units if u["change"] == "removed"),
     }
+    if editable:
+        payload["other_lectures"] = [_lecture_payload(l) for l in cov["other_lectures"]]
+    return payload
 
 
-def common_topic_names(db: Db, cov: dict) -> list[str]:
-    ids = cov["common_unit_ids"]
+def exam_topic_names(db: Db, cov: dict) -> list[str]:
+    ids = cov["exam_unit_ids"]
     if not ids:
         return []
     marks = ",".join("?" * len(ids))
@@ -205,10 +288,10 @@ def common_topic_names(db: Db, cov: dict) -> list[str]:
 # ----------------------------------------------------------------- materials
 
 
-def common_material_ids(db: Db, course_id: int, session_id: int, cov: dict) -> list[int]:
+def exam_material_ids(db: Db, course_id: int, session_id: int, cov: dict) -> list[int]:
     """Indexed, public teacher uploads (from any teacher of the course) linked to a
-    lecture that has at least one common topic."""
-    lecture_ids = cov["lecture_ids_with_common"]
+    lecture that has at least one exam topic."""
+    lecture_ids = cov["lecture_ids_with_exam_topics"]
     if not lecture_ids:
         return []
     marks = ",".join("?" * len(lecture_ids))
@@ -227,12 +310,12 @@ def common_material_ids(db: Db, course_id: int, session_id: int, cov: dict) -> l
     return [r["material_id"] for r in rows]
 
 
-def common_chunks(db: Db, material_ids: list[int], cov: dict) -> list[dict]:
-    """Chunks of the common materials that belong to common topics."""
+def exam_chunks(db: Db, material_ids: list[int], cov: dict) -> list[dict]:
+    """Chunks of the exam materials that belong to exam topics."""
     if not material_ids:
         return []
     ids = ",".join(str(int(i)) for i in material_ids)
-    units = cov["common_unit_ids"] or [0]
+    units = cov["exam_unit_ids"] or [0]
     full = cov["full_lecture_ids"] or [0]
     return db.all(
         f"""
@@ -248,7 +331,7 @@ def common_chunks(db: Db, material_ids: list[int], cov: dict) -> list[dict]:
 
 
 def student_can_see_exam_material(db: Db, student_id: int, material_id: int) -> bool:
-    """Students may open another teacher's lecture material when it covers a common
+    """Students may open another teacher's lecture material when it covers an exam
     topic of a course they are enrolled in (for either exam)."""
     course = academic.material_course(db, material_id)
     if not course or not course["course_id"]:
@@ -259,6 +342,6 @@ def student_can_see_exam_material(db: Db, student_id: int, material_id: int) -> 
     session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", course["session_id"])
     for exam in EXAM_LABELS:
         cov = coverage(db, course["course_id"], course["session_id"], exam_window(session, exam, db, course["course_id"]))
-        if material_id in common_material_ids(db, course["course_id"], course["session_id"], cov):
+        if material_id in exam_material_ids(db, course["course_id"], course["session_id"], cov):
             return True
     return False

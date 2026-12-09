@@ -2,9 +2,10 @@
 the course's teachers can change the weeks).
 
 The screen shows the student's own lectures for the exam weeks, which topics
-every teacher of the course has taught (common topics), the lecture materials
-for those common topics from all teachers, and lets the student generate an
-exam summary or an exam quiz built only from the common topics.
+every teacher of the course has taught (common topics) plus the topics teachers
+included / minus those they excluded (exam topics), the lecture materials for the
+exam topics from all teachers, and lets the student generate an exam summary or
+an exam quiz built only from the exam topics.
 See app/services/exam.py for the rules.
 """
 
@@ -62,17 +63,20 @@ def overview(
     a = _allocation(db, user, course_id)
     window, cov = _context(db, a, exam_type)
 
-    # 1) The student's own lectures in the exam weeks (their section's materials).
+    # 1) The student's own lectures in the exam (their section's materials): the exam
+    #    weeks plus lectures of other weeks that teachers added to the exam.
+    added = [l["id"] for l in cov["lectures"] if not l["in_window"]]
+    added_sql = f" OR m.topic_id IN ({','.join('?' * len(added))})" if added else ""
     own_ids = [
         r["material_id"]
         for r in db.all(
             f"SELECT m.material_id FROM materials m JOIN topics tp ON tp.topic_id = m.topic_id WHERE {academic.STUDENT_VISIBLE_SQL} "
-            "AND tp.week_no BETWEEN ? AND ?",
-            a["allocation_id"], a["offered_id"], user.id, window["from_week"], window["to_week"],
+            f"AND (tp.week_no BETWEEN ? AND ?{added_sql})",
+            a["allocation_id"], a["offered_id"], user.id, window["from_week"], window["to_week"], *added,
         )
     ]
-    # 2) Lecture materials for common topics, from every teacher of the course.
-    common_ids = exam.common_material_ids(db, a["course_id"], a["session_id"], cov)
+    # 2) Lecture materials for the exam topics, from every teacher of the course.
+    common_ids = exam.exam_material_ids(db, a["course_id"], a["session_id"], cov)
     lecture_status = {l["id"]: l["status"] for l in cov["lectures"]}
 
     def item(r: dict) -> dict:
@@ -118,13 +122,13 @@ def overview(
 
 
 def _common_chunks_or_fail(db: Db, a: dict, cov: dict) -> list[dict]:
-    if not cov["common_unit_ids"]:
+    if not cov["exam_unit_ids"]:
         raise HTTPException(
-            422, "Your teachers haven't all marked any topic of these weeks as taught yet, so there are no common topics to prepare from."
+            422, "This exam has no topics yet: your teachers haven't all marked a topic of these weeks as taught, or haven't added any."
         )
-    chunks = exam.common_chunks(db, exam.common_material_ids(db, a["course_id"], a["session_id"], cov), cov)
+    chunks = exam.exam_chunks(db, exam.exam_material_ids(db, a["course_id"], a["session_id"], cov), cov)
     if not chunks:
-        raise HTTPException(422, "There is no processed lecture material for the common topics yet.")
+        raise HTTPException(422, "There is no processed lecture material for the exam topics yet.")
     return chunks
 
 
@@ -141,7 +145,7 @@ def create_summary(body: ExamIn, user: CurrentUser = Depends(require_student), d
     a = _allocation(db, user, body.course_id)
     window, cov = _context(db, a, body.exam)
     chunks = _common_chunks_or_fail(db, a, cov)
-    topics = exam.common_topic_names(db, cov)
+    topics = exam.exam_topic_names(db, cov)
     context = llm.build_context(chunks, SUMMARY_CONTEXT_CHARS)
 
     data = llm.chat_json(
@@ -184,7 +188,7 @@ COURSE MATERIAL:
     summary_id = db.insert(
         "INSERT INTO exam_summaries (user_id, course_id, session_id, exam_type, topic_ids, content) "
         "OUTPUT INSERTED.exam_summary_id VALUES (?, ?, ?, ?, ?, ?)",
-        user.id, a["course_id"], a["session_id"], window["exam"], json.dumps(cov["common_unit_ids"]),
+        user.id, a["course_id"], a["session_id"], window["exam"], json.dumps(cov["exam_unit_ids"]),
         json.dumps(content, ensure_ascii=False),
     )
     db.execute(
@@ -222,7 +226,7 @@ class ExamQuizIn(ExamIn):
 
 @router.post("/quizzes")
 def create_quiz(body: ExamQuizIn, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    """Builds a normal quiz (played on the usual quiz screens) from the common topics only."""
+    """Builds a normal quiz (played on the usual quiz screens) from the exam topics only."""
     a = _allocation(db, user, body.course_id)
     window, cov = _context(db, a, body.exam)
     chunks = _common_chunks_or_fail(db, a, cov)
@@ -230,8 +234,8 @@ def create_quiz(body: ExamQuizIn, user: CurrentUser = Depends(require_student), 
     if not questions:
         raise HTTPException(502, "The AI couldn't create questions from this material. Please try again.")
 
-    marks = ",".join("?" * len(cov["common_unit_ids"]))
-    common_topics = db.all(f"SELECT topic_id, topic_name FROM topics WHERE topic_id IN ({marks})", *cov["common_unit_ids"])
+    marks = ",".join("?" * len(cov["exam_unit_ids"]))
+    common_topics = db.all(f"SELECT topic_id, topic_name FROM topics WHERE topic_id IN ({marks})", *cov["exam_unit_ids"])
 
     def topic_for(name: str) -> int | None:
         n = name.lower()

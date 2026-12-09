@@ -60,7 +60,6 @@ export const TEACHER_NAV = [
     activeOn: [/^\/teacher\/upload/, /^\/teacher\/reviews/],
   },
   { id: "exam", label: "Exam", href: ROUTES.teacher.exam(), icon: GraduationCap },
-  { id: "students", label: "Students", href: ROUTES.teacher.students(), icon: Users, mobile: false },
   { id: "profile", label: "Profile", href: ROUTES.teacher.profile, icon: User, activeOn: [/^\/teacher\/settings/] },
 ];
 

@@ -17,7 +17,7 @@ const MOCK_DELAY_MS = 250;
  * @property {string} id
  * @property {string} title
  * @property {string} subtitle
- * @property {"pdf"|"note"|"audio"|"video"|"slides"} type
+ * @property {"pdf"|"note"|"audio"|"slides"} type
  *
  * @typedef {Object} SearchResultGroup
  * @property {string} id

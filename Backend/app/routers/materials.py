@@ -2,6 +2,7 @@
 
 import json
 import mimetypes
+import shutil
 import uuid
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse
 from ..config import settings
 from ..db import Db, get_db
 from ..security import CurrentUser, current_user, current_user_or_query_token, require_student
-from ..services import academic, ingestion, preview
+from ..services import academic, ingestion, media, preview
 from ..services.notify import notify
 
 router = APIRouter(tags=["materials"])
@@ -21,7 +22,6 @@ ALLOWED = {
     "images": {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"},
     "handwritten": {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".pdf"},
     "audio": {".mp3", ".m4a", ".wav", ".ogg", ".webm", ".aac"},
-    "video": {".mp4", ".webm", ".mov", ".mkv"},
 }
 API_TYPE_ALIASES = {"pdf": "document", "image": "images", "voice": "audio"}
 
@@ -42,7 +42,11 @@ async def save_upload(material_id: int, files: list[UploadFile], kind: str) -> t
     paths, rel, total = [], [], 0
     for f in files:
         ext = Path(f.filename or "").suffix.lower()
+        if (f.content_type or "").startswith("video/"):
+            shutil.rmtree(folder, ignore_errors=True)
+            raise HTTPException(422, media.VIDEO_NOT_ALLOWED)
         if allowed and ext not in allowed:
+            shutil.rmtree(folder, ignore_errors=True)
             raise HTTPException(422, f"“{f.filename}” isn’t a supported {kind} file ({', '.join(sorted(allowed))}).")
         data = await f.read()
         total += len(data)
@@ -50,6 +54,9 @@ async def save_upload(material_id: int, files: list[UploadFile], kind: str) -> t
             raise HTTPException(413, f"Upload is larger than {settings.max_upload_mb} MB.")
         name = f"{uuid.uuid4().hex[:10]}{ext}"
         (folder / name).write_bytes(data)
+        if kind == "audio" and media.is_video(folder / name):
+            shutil.rmtree(folder, ignore_errors=True)
+            raise HTTPException(422, media.VIDEO_NOT_ALLOWED)
         paths.append(str(folder / name))
         rel.append(f"materials/{material_id}/{name}")
     return paths, total, rel

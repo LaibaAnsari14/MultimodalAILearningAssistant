@@ -19,7 +19,7 @@ const toScope = (s) => ({ lectureId: s?.lecture_id ?? null, topicId: s?.topic_id
  *         | {type: "definition"|"exam_answer", label: string, text: string}   (English help under an Urdu answer)
  *         | {type: "figure", imageUrl: string, tag: string, caption: string,
  *            source: {label: string, materialId: string, page: number}|null}
- *         | {type: "citation", label: string, materialId: string, page: number|null}} Block
+ *         | {type: "citation", label: string, materialId: string, page: number|null, endPage: number|null}} Block
  * @typedef {{id: string, role: "user"|"assistant", text: string|null,
  *            attachments: Attachment[], blocks: Block[]}} TutorMessage
  */
@@ -35,7 +35,7 @@ function toBlock(b) {
     };
   }
   if (b.type === "citation") {
-    return { type: "citation", label: b.label ?? "", materialId: b.material_id ?? null, page: b.page ?? null };
+    return { type: "citation", label: b.label ?? "", materialId: b.material_id ?? null, page: b.page ?? null, endPage: b.end_page ?? b.page ?? null };
   }
   return { ...b };
 }

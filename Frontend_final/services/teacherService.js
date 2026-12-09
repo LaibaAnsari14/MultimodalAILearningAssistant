@@ -24,7 +24,6 @@ const toCourse = (c) => ({
     allocationId: s.allocation_id,
     section: s.section,
     taughtPercent: s.taught_percent,
-    students: s.students,
   })),
 });
 
@@ -181,23 +180,26 @@ export const teacherService = {
     });
   },
 
-  /** Students of one section with quiz average, quizzes taken and weak topics. */
-  async getStudents(allocationId) {
+  /**
+   * Include or exclude topics for one exam of the course (all sections and teachers).
+   * A lecture id stands for all its topics; lectures of any week can be added.
+   * Returns the updated coverage.
+   */
+  async setExamTopics({ courseId, exam, topicIds, include }) {
     ensureApi();
-    const raw = await ApiService.get(ENDPOINTS.teacher.students(allocationId));
-    return {
-      allocations: raw.allocations,
-      allocation: raw.allocation,
-      students: raw.students.map((s) => ({
-        id: s.id,
-        name: s.name,
-        rollNumber: s.roll_number,
-        quizAveragePercent: s.quiz_average_percent,
-        quizzesTaken: s.quizzes_taken,
-        weakTopics: s.weak_topics,
-        lastActiveAt: s.last_active_at,
-      })),
-    };
+    const raw = await ApiService.put(ENDPOINTS.teacher.examTopics, {
+      course_id: Number(courseId),
+      exam,
+      topic_ids: topicIds.map(Number),
+      include,
+    });
+    return toCoverage(raw);
+  },
+
+  /** Undo every included / excluded topic of one exam. Returns the updated coverage. */
+  async resetExamTopics(courseId, exam) {
+    ensureApi();
+    return toCoverage(await ApiService.delete(ENDPOINTS.teacher.resetExamTopics(courseId, exam)));
   },
 
   /** Processing status of any material the teacher can see. */

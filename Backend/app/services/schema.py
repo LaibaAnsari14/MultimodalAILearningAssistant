@@ -1,6 +1,5 @@
 """
-Applies the additive database changes the code depends on (migrations 002,
-003 and 004) when the backend starts, so a fresh checkout works without running SQL by
+Applies the additive database changes the code depends on (migrations 002-005) when the backend starts, so a fresh checkout works without running SQL by
 hand. Every step checks first, so it is safe on every start.
 """
 
@@ -50,6 +49,20 @@ STEPS = [
         CONSTRAINT ck_exam_settings_weeks CHECK (from_week >= 1 AND to_week >= from_week)
     )
     """,
+    # 005 — topics teachers included in / excluded from an exam
+    """
+    IF OBJECT_ID('exam_topic_overrides') IS NULL
+    CREATE TABLE exam_topic_overrides (
+        course_id   INT NOT NULL REFERENCES courses(course_id),
+        session_id  INT NOT NULL REFERENCES sessions(session_id),
+        exam_type   NVARCHAR(10) NOT NULL CHECK (exam_type IN ('mids', 'finals')),
+        topic_id    INT NOT NULL REFERENCES topics(topic_id) ON DELETE CASCADE,
+        included    BIT NOT NULL,
+        updated_by  INT NULL REFERENCES users(user_id) ON DELETE SET NULL,
+        updated_at  DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+        CONSTRAINT pk_exam_topic_overrides PRIMARY KEY (course_id, session_id, exam_type, topic_id)
+    )
+    """,
 ]
 
 
@@ -67,4 +80,4 @@ def ensure_schema() -> None:
                 db.execute("INSERT INTO admins (admin_id, aname, access_level) VALUES (?, 'System Administrator', 'full')", admin_id)
                 log.warning("Created the first admin account: %s / Curio@123 — change the password after signing in.", DEFAULT_ADMIN_EMAIL)
     except Exception:  # noqa: BLE001
-        log.exception("Could not apply schema updates automatically; run Backend/db/migrations/002-004 in SSMS.")
+        log.exception("Could not apply schema updates automatically; run Backend/db/migrations/002-005 in SSMS.")

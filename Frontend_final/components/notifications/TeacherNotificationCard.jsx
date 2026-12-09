@@ -1,4 +1,4 @@
-import { CircleAlert, FileCheck, FileText, Headphones, Image as ImageIcon, ShieldCheck, Video } from "lucide-react";
+import { CircleAlert, FileCheck, FileText, Headphones, Image as ImageIcon, ShieldCheck } from "lucide-react";
 import Card from "@/components/ui/Card";
 import NotificationAction from "./NotificationAction";
 import NotificationMeta from "./NotificationMeta";
@@ -7,7 +7,6 @@ const KIND_ICONS = {
   pdf: FileText,
   audio: Headphones,
   image: ImageIcon,
-  video: Video,
   processed: FileCheck,
   review_request: ShieldCheck,
   review_result: ShieldCheck,

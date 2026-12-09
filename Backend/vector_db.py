@@ -35,6 +35,48 @@ collection = chroma_client.get_or_create_collection(
     name="learning_documents"
 )
 
+# Chunks are embedded as "<section heading>" + newline + "<text>". The heading is often the
+# only place the topic is named: a "Domains of AI" section is just a bare list
+# (Game playing, Expert Systems, ...), so without the heading a question like
+# "What are the domains of AI?" doesn't match it. The stored document stays the
+# plain text; metadata embed_version marks chunks embedded this way.
+EMBED_VERSION = 2
+
+
+def _has_letters(text):
+    return any(ch.isalpha() for ch in text or "")
+
+
+def embedding_text(content, topic=""):
+    """Text that gets embedded for a chunk: its section heading (if meaningful) + its content."""
+    topic = (topic or "").strip()
+    return f"{topic}\n{content}" if _has_letters(topic) else content
+
+
+def _upgrade_embeddings(batch_size=256):
+    """Re-embed material chunks stored before headings were included (runs once per chunk)."""
+    got = collection.get(where={"material_id": {"$gte": 0}}, include=["documents", "metadatas"])
+    stale = [
+        (i, d, m) for i, d, m in zip(got["ids"], got["documents"], got["metadatas"])
+        if (m or {}).get("embed_version") != EMBED_VERSION
+    ]
+    for start in range(0, len(stale), batch_size):
+        part = stale[start:start + batch_size]
+        texts = [embedding_text(d, m.get("topic")) for _, d, m in part]
+        collection.update(
+            ids=[i for i, _, _ in part],
+            embeddings=embedding_model.encode(texts, show_progress_bar=False).tolist(),
+            metadatas=[{**m, "embed_version": EMBED_VERSION} for _, _, m in part],
+        )
+    if stale:
+        print(f"Re-embedded {len(stale)} chunks with their section headings.")
+
+
+try:
+    _upgrade_embeddings()
+except Exception as exc:  # noqa: BLE001 - search still works with the old embeddings
+    print(f"Could not upgrade chunk embeddings: {exc}")
+
 print("Vector database initialized successfully!")
 
 # --------------------------------------------------
@@ -143,7 +185,9 @@ def store_material_chunks(material, chunks):
         return []
 
     documents = [chunk["content"] for chunk in chunks]
-    embeddings = embedding_model.encode(documents, show_progress_bar=False)
+    embeddings = embedding_model.encode(
+        [embedding_text(chunk["content"], chunk.get("topic")) for chunk in chunks], show_progress_bar=False
+    )
     ids = [f"{material['vector_document_id']}_chunk_{i}" for i in range(len(chunks))]
 
     metadatas = [
@@ -158,6 +202,7 @@ def store_material_chunks(material, chunks):
             "start_page": int(chunk.get("start_page") or 0),
             "end_page": int(chunk.get("end_page") or 0),
             "chunk_index": i,
+            "embed_version": EMBED_VERSION,
         }
         for i, chunk in enumerate(chunks)
     ]

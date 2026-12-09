@@ -9,7 +9,7 @@ import teacherService from "@/services/teacherService";
 import useAsyncData from "@/hooks/useAsyncData";
 
 import Card from "@/components/ui/Card";
-import Avatar from "@/components/ui/Avatar";
+import AvatarEditor from "@/components/profile/AvatarEditor";
 import PageHeader from "@/components/ui/PageHeader";
 import ErrorState from "@/components/ui/ErrorState";
 import TextField from "@/components/form/TextField";
@@ -69,8 +69,8 @@ export default function EditTeacherProfileScreen() {
       ) : form ? (
         <form noValidate onSubmit={save} className="mt-5 space-y-4">
           <div className="flex items-center gap-4">
-            <Avatar name={form.fullName || p.fullName} src={p.avatarUrl} className="w-[64px] h-[64px] text-[20px]" />
-            <p className="text-[12px] text-curio-muted">Your photo uses your initials until profile photos are enabled.</p>
+            <AvatarEditor name={form.fullName || p.fullName} src={p.avatarUrl} className="w-[64px] h-[64px] text-[20px]" />
+            <p className="text-[12px] text-curio-muted">JPG, PNG or WebP, up to 5 MB. Your photo is saved right away.</p>
           </div>
 
           <TextField id="tp-name" label="Full name *" value={form.fullName} onChange={set("fullName")} error={errors.fullName} maxLength={100} />

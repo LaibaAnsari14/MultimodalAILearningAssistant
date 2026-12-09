@@ -6,7 +6,7 @@ This document explains, in simple English, how the CurioCortex learning assistan
 - what students, teachers and admins can do, screen by screen
 - what happens when material is uploaded
 - how the AI tutor answers questions, including questions in **Roman Urdu** and **Urdu**, **voice questions** and **photos**
-- how **audio, video and images** are processed (speech-to-text and picture descriptions)
+- how **audio and images** are processed (speech-to-text and picture descriptions)
 - how **exam preparation** (mid-terms and finals) finds the topics every teacher has covered
 - **which API endpoint does which job**
 - where the data is stored, and how to run everything
@@ -77,7 +77,7 @@ CurioCortex has three main parts:
 | **sentence-transformers** (`all-MiniLM-L6-v2`) | Turning text into embeddings for meaning-based search |
 | **ChromaDB** | The vector database that stores the embeddings and finds the closest ones |
 | **ollama** (Python client) | Sending prompts to the local Qwen 2.5 model, and images to the vision model |
-| **faster-whisper** | Speech to text: lecture recordings, videos and voice questions |
+| **faster-whisper** | Speech to text: lecture recordings and voice questions |
 | **pywin32** | Asking Microsoft Word / PowerPoint to make PDF previews of Office files |
 
 ### Frontend (`Frontend_final/`)
@@ -101,7 +101,7 @@ CurioCortex uses five AI tools. Each one does one job.
 | **Qwen 2.5** (through Ollama) | The "brain": writes tutor answers, translations, summaries, quizzes and flashcards | 7B (was 3B) | Your computer, offline |
 | **all-MiniLM-L6-v2** | Turns text into numbers ("embeddings") so we can find the parts of the notes that match a question | ~90 MB | Your computer, offline |
 | **Docling** | Reads PDFs, slides and images, including handwriting and scanned pages (OCR) | — | Your computer, offline |
-| **Whisper** (`small`, through faster-whisper) | Turns speech into text: lecture recordings, videos and voice questions. Understands English and Urdu | ~460 MB | Your computer, offline |
+| **Whisper** (`small`, through faster-whisper) | Turns speech into text: lecture recordings and voice questions. Understands English and Urdu | ~460 MB | Your computer, offline |
 | **Gemma 3 4B** (through Ollama) | (1) Looks at images and describes diagrams, charts, trees and handwritten notes in words. (2) Writes the Urdu / Roman Urdu explanation for Urdu questions, because its Urdu is much better than Qwen's (section 7) | 3.4 GB | Your computer, offline |
 
 ### What is Ollama?
@@ -138,7 +138,7 @@ Everyone signs in on the same page (`/sign-in`). The backend checks the password
 | Role | Signs in with | Lands on | Can do |
 |---|---|---|---|
 | **Student** | ARID email or roll number (e.g. `2025-ARID-5300`) | `/home` | Read materials, ask the AI tutor (English, Roman Urdu or Urdu), generate summaries, quizzes and flashcards, **prepare for exams**, track progress, upload own notes |
-| **Teacher** | Email or employee ID (e.g. `BIIT419`) | `/teacher` | Upload lecture material per week, mark topics as taught, see **exam coverage** across all teachers of a course, review student uploads, see students' quiz performance |
+| **Teacher** | Email or employee ID (e.g. `BIIT419`) | `/teacher` | Upload lecture material per week, mark topics as taught, see **exam coverage** across all teachers of a course, review student uploads (approve them for public sharing). Teachers cannot see student rosters or performance |
 | **Admin** | Email | `/admin` | Manage users, departments, sessions (semesters), courses, offerings, sections, enrolments and materials; see exam coverage of any course |
 
 **First admin account.** When the backend starts and finds no admin, it creates one:
@@ -154,7 +154,7 @@ Each area is protected twice: the frontend sends a signed-in user to their own h
 
 ## 5. What happens when material is uploaded
 
-When a teacher or student uploads a file (PDF, slides, image, audio, video or text), it goes through a **processing pipeline** in the background. The upload screen shows the progress.
+When a teacher or student uploads a file (PDF, slides, image, audio or text), it goes through a **processing pipeline** in the background. The upload screen shows the progress.
 
 ```
 Upload ─► Extracting (35%) ─► Analyzing (65%) ─► Indexing (85%) ─► Ready (100%)
@@ -165,11 +165,11 @@ Upload ─► Extracting (35%) ─► Analyzing (65%) ─► Indexing (85%) ─�
 ### Step 1 – Extracting (reading the file)
 **Docling** reads the file and pulls out the text in reading order. For scanned pages, photos and handwritten notes it uses **OCR** (Optical Character Recognition: reading text from an image). It also records each heading and the page number of each piece of text.
 
-Audio, video and images get extra processing (code: `Backend/app/services/media.py`):
+Audio and images get extra processing (code: `Backend/app/services/media.py`):
 
 | File type | What happens |
 |---|---|
-| **Audio** (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, …) and **video** (`.mp4`, `.mov`, `.mkv`, …) | **Whisper** listens to the recording and writes down what was said. The text is grouped into blocks of about one minute, each headed with its time ("Transcript 03:00–04:00"), so the tutor can point to the part of the lecture it used. If the lecture is spoken in **Urdu** (or another language), Whisper **translates it into English**, so it can be searched together with the English notes. The recording's length is saved too. |
+| **Audio** (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, …) | **Whisper** listens to the recording and writes down what was said. The text is grouped into blocks of about one minute, each headed with its time ("Transcript 03:00–04:00"), so the tutor can point to the part of the lecture it used. If the lecture is spoken in **Urdu** (or another language), Whisper **translates it into English**, so it can be searched together with the English notes. The recording's length is saved too. |
 | **Images** (`.png`, `.jpg`, …) | OCR reads the words. Then the **vision model** describes the picture: what a diagram, chart, tree or flowchart shows, its labels and how the parts are connected. The description is saved as an extra block headed "Image description". This makes pictures with little text (for example a search-tree diagram) searchable. |
 
 "Transcript …" and "Image description" headings are not turned into topics.
@@ -187,10 +187,10 @@ Audio, video and images get extra processing (code: `Backend/app/services/media.
 ### Step 4 – Ready
 The material is marked as ready (`indexed`). The uploader gets a notification and, for teacher uploads, so do the students of that section (or all sections).
 
-Audio and video files can still be played in the app. Their transcript is what the tutor, summaries and quizzes use.
+Audio files can still be played in the app. Their transcript is what the tutor, summaries and quizzes use. Video files are not allowed in the project and are rejected at upload.
 
 ### Opening Word and PowerPoint files in the app
-Browsers can show PDFs, images, audio and video, but not Word (`.docx`) or PowerPoint (`.pptx`) files. So the backend converts each Office file into a **preview** that opens inside the app (`GET /materials/{id}/preview`):
+Browsers can show PDFs, images and audio, but not Word (`.docx`) or PowerPoint (`.pptx`) files. So the backend converts each Office file into a **preview** that opens inside the app (`GET /materials/{id}/preview`):
 
 1. It first asks **Microsoft Word or PowerPoint** (installed on this computer) to save the file as a PDF. This keeps the exact look.
 2. If Office isn't available or the conversion fails, **Docling** turns the document into a simple web page.
@@ -359,6 +359,10 @@ As an extra safety check, an Urdu reply that contains Chinese, Japanese, Korean 
 
 **Teachers can change the weeks.** On the **Exams** screen a teacher presses **Edit weeks**, picks the first and last week, and saves (`PUT /teachers/me/exam-weeks`). Because the exam and its common topics are shared by the whole course, the change applies to **every section, teacher and student of the course** for that semester, and the screen shows who changed it ("Changed by …"). For example, a teacher can set the final to weeks 1–16 for a comprehensive final, or the mid-term to weeks 1–7. **Reset to 1–8 / 9–16** goes back to the default. Weeks can be chosen up to the length of the semester (at least 16). Saved changes are kept in the `exam_settings` table (one row per course, semester and exam; no row = default weeks).
 
+**Teachers can choose the exam topics.** On the same screen, **Edit topics** shows every lecture of the exam with checkboxes. A teacher can **remove** single topics or whole lectures, and under **Add from other weeks** can **add** a whole lecture from any week (e.g. week 4 of the mid-term into the final) or just one of its topics (`PUT /teachers/me/exam-topics`). Added topics count even if not every teacher has marked them taught. Like the weeks, the change applies to the whole course. The board marks changed topics **Added** / **Removed**, and **Reset topics** (`DELETE /teachers/me/exam-topics`) goes back to the common topics of the exam weeks. Changes are kept in `exam_topic_overrides` (one row per changed topic; no row = default).
+
+**Exam topics** = common topics of the exam weeks + topics teachers added − topics teachers removed. Exam summaries, quizzes and the *All teachers* materials below use the exam topics.
+
 The current week comes from the active session's start date (set by the admin). The student can always switch between **Mid-term** and **Final** with the toggle at the top.
 
 ### Common topics: what "covered by all teachers" means
@@ -447,7 +451,7 @@ These are worked out live from `quiz_attempts`, `summaries`, `exam_summaries` an
 
 ## 11. Teacher screens
 
-The teacher area is under `/teacher`. Desktop shows a sidebar and mobile a bottom tab bar (Dashboard · Tracker · Uploads · Exam · Profile; **Students** is in the desktop sidebar and on the dashboard).
+The teacher area is under `/teacher`. Desktop shows a sidebar and mobile a bottom tab bar (Dashboard · Tracker · Uploads · Exam · Profile). Teachers have no student roster or performance screen.
 
 | Screen | Route | What it does | APIs |
 |---|---|---|---|
@@ -457,8 +461,7 @@ The teacher area is under `/teacher`. Desktop shows a sidebar and mobile a botto
 | **Upload material** | `/teacher/upload` | Course, section (or all sections), week, title, type and files. The week is detected from the file name when possible | `POST /teachers/me/materials` |
 | **Processing** | `/teacher/materials/{id}` | Live progress of the pipeline, and the file once ready | `GET /materials/{id}/status`, `GET /materials/{id}/file` |
 | **Review a student upload** | `/teacher/reviews/{id}` | See the file, then approve (once, or always for this student) or decline with a note. The student is notified | `GET /teachers/me/upload-requests/{id}`, `POST /teachers/me/upload-requests/{id}/review` |
-| **Exams** | `/teacher/exam` | Mid-term / final toggle; the exam's weeks with **Edit weeks** (changes them for the whole course) and the number of common topics; the course's teachers on one line; a compact week-by-week list (tick = taught by all teachers; open a lecture to see who taught the topics that are not common yet) | `GET /teachers/me/exam-coverage`, `PUT /teachers/me/exam-weeks` |
-| **Students** | `/teacher/students` | Pick a section; see each student's quiz average in the course, quizzes taken, weak topics and last activity, plus the class average | `GET /teachers/me/students` |
+| **Exams** | `/teacher/exam` | Mid-term / final toggle; the exam's weeks with **Edit weeks** (changes them for the whole course) and the number of exam topics; **Edit topics** to include / exclude topics or add lectures from other weeks; the course's teachers on one line; a compact week-by-week list (tick = taught by all teachers; open a lecture to see who taught the topics that are not common yet) | `GET /teachers/me/exam-coverage`, `PUT /teachers/me/exam-weeks` |
 | **Notifications** | `/teacher/notifications` | Processing results and review requests | `GET /teachers/me/notifications`, `POST …/{id}/read`, `POST …/read-all` |
 | **Profile / Edit profile** | `/teacher/profile`, `/teacher/profile/edit` | Identity, courses and sections; edit name, contact email, phone and bio; log out | `GET /teachers/me/profile`, `PATCH /teachers/me/profile` |
 
@@ -566,7 +569,8 @@ Except for sign-in and password reset, every request needs the header `Authoriza
 | `POST /teachers/me/upload-requests/{id}/review` | Approve or decline a student upload |
 | `GET /teachers/me/exam-coverage?course_id=&exam=` | The exam's weeks and the common topics across all teachers of the course |
 | `PUT /teachers/me/exam-weeks` | Change the weeks of the mid-term or final for the whole course (`{course_id, exam, from_week, to_week}`); the default weeks remove the change |
-| `GET /teachers/me/students?allocation_id=` | Section roster with quiz performance |
+| `PUT /teachers/me/exam-topics` | Include or exclude topics for an exam of the whole course (`{course_id, exam, topic_ids, include}`; a lecture id means all its topics; any week) |
+| `DELETE /teachers/me/exam-topics?course_id=&exam=` | Undo every topic change of an exam |
 | `GET /teachers/me/notifications`, `POST …/{id}/read`, `POST …/read-all` | Notifications |
 
 ### Admin (`routers/admin.py`)
@@ -648,11 +652,11 @@ All migrations only **add** tables and columns, and are safe to run more than on
 | `app/routers/practice.py` | Summaries, quizzes, flashcards, practice history |
 | `app/routers/exam_prep.py` | Student exam preparation |
 | `app/routers/progress.py` | Progress page |
-| `app/routers/teacher.py` | Teacher dashboard, tracker, uploads, reviews, exam coverage, students |
+| `app/routers/teacher.py` | Teacher dashboard, tracker, uploads, reviews, exam coverage |
 | `app/routers/admin.py` | Admin management screens |
 | `app/routers/notifications.py` | Notifications for students and teachers |
 | `app/services/academic.py` | Shared rules: sessions and weeks, enrolments, sections, who can see which material, topic coverage |
-| `app/services/exam.py` | Exam windows (mids/finals) and common topics across teachers |
+| `app/services/exam.py` | Exam windows (mids/finals), common topics across teachers and teachers' topic changes |
 | `app/services/language.py` | Language detection, translation to English, conversion to Urdu |
 | `app/services/llm.py` | Talking to Ollama, reading its JSON replies safely |
 | `app/services/ingestion.py` | The upload pipeline: Docling, transcripts, image descriptions, chunks, topics, embeddings |
@@ -751,7 +755,7 @@ The first recording after starting the backend also loads Whisper (a few seconds
 
 **Not tested yet: Urdu speech.** This computer has no Urdu text-to-speech voice for making a test recording. Whisper supports Urdu, but its Urdu is weaker than its English, especially with the `small` model. If Urdu voice questions come out wrong, set `WHISPER_MODEL=medium` (better Urdu, about 3× slower). Uploaded Urdu lecture recordings are translated into English by Whisper itself.
 
-**A compatibility fix:** faster-whisper 1.2.1 can't open files with the newest PyAV (19), the library that decodes audio. So `media.py` decodes the audio itself (16 kHz mono) and gives Whisper the samples directly. Any audio or video format that PyAV can read works, including the browser's `.webm`.
+**A compatibility fix:** faster-whisper 1.2.1 can't open files with the newest PyAV (19), the library that decodes audio. So `media.py` decodes the audio itself (16 kHz mono) and gives Whisper the samples directly. Any audio format that PyAV can read works, including the browser's `.webm`.
 
 ---
 

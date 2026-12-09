@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Bookmark, Download, ExternalLink, LoaderCircle } from "lucide-react";
 
 import ROUTES from "@/config/routes";
@@ -22,17 +23,19 @@ function previewKind(file) {
   if (file.mime === "application/pdf") return "pdf";
   if (file.mime.startsWith("image/")) return "image";
   if (file.mime.startsWith("audio/")) return "audio";
-  if (file.mime.startsWith("video/")) return "video";
   if (file.mime.startsWith("text/") || file.name.endsWith(".md")) return "text";
   return "download";
 }
 
 /**
  * Screen: Material viewer (web view)
- * Opens a learning material inline (PDF, images, audio/video, notes) with
+ * Opens a learning material inline (PDF, images, audio, notes) with
  * bookmark + download. Time spent here counts as study time.
  */
 export default function MaterialViewerScreen({ materialId }) {
+  // ?page=N (from a tutor citation) opens PDFs and slide previews at that page.
+  const page = Number(useSearchParams().get("page")) || null;
+  const atPage = (url) => (page && url ? `${url}#page=${page}` : url);
   const fetchMaterial = useCallback(() => materialsService.getMaterial(materialId), [materialId]);
   const { data: m, loading, error, reload } = useAsyncData(fetchMaterial);
   const [bookmarked, setBookmarked] = useState(null);
@@ -126,10 +129,10 @@ export default function MaterialViewerScreen({ materialId }) {
                     Preparing preview…
                   </div>
                 )}
-                <iframe src={primary.previewUrl} title={m.title} onLoad={() => setPreviewLoaded(true)} className="w-full h-[75vh] bg-white" />
+                <iframe src={atPage(primary.previewUrl)} title={m.title} onLoad={() => setPreviewLoaded(true)} className="w-full h-[75vh] bg-white" />
               </div>
             ) : kind === "pdf" || kind === "text" ? (
-              <iframe src={primary.url} title={m.title} className="w-full h-[75vh] bg-white" />
+              <iframe src={kind === "pdf" ? atPage(primary.url) : primary.url} title={m.title} className="w-full h-[75vh] bg-white" />
             ) : kind === "image" ? (
               <div className="p-3 grid gap-3 sm:grid-cols-2">
                 {m.files.map((f) => (
@@ -142,8 +145,6 @@ export default function MaterialViewerScreen({ materialId }) {
               <div className="p-6">
                 <audio controls src={primary.url} className="w-full" />
               </div>
-            ) : kind === "video" ? (
-              <video controls src={primary.url} className="w-full max-h-[75vh] bg-black" />
             ) : (
               <p className="p-8 text-center text-[14px] text-curio-muted">
                 This file type can’t be previewed in the browser — use <strong>Download</strong> to open it.

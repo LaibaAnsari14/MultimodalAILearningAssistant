@@ -267,7 +267,7 @@ def search(q: str = Query(min_length=1, max_length=200), user: CurrentUser = Dep
         """,
         *params,
     )
-    type_map = {"pdf": "pdf", "document": "pdf", "slides": "slides", "audio": "audio", "video": "video"}
+    type_map = {"pdf": "pdf", "document": "pdf", "slides": "slides", "audio": "audio"}
     items = [
         {
             "id": str(r["material_id"]),

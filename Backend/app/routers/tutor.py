@@ -8,6 +8,8 @@ Language: the question's language is detected first (services/language.py).
 English questions follow the normal flow. Roman Urdu / Urdu questions are
 translated to English, answered from the notes in English, and the answer is
 then converted to Urdu with an English definition and exam-answer tip added.
+Only English and Urdu (Urdu script or Roman Urdu) are accepted; other languages
+get a 422 asking the student to use English or Urdu.
 """
 
 import json
@@ -37,7 +39,8 @@ THREAD_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,40}$")
 CLASSIFY_SYSTEM = (
     "You decide how a student's question relates to their course. Reply with JSON only: "
     '{"in_excerpts": true|false, "on_topic": true|false}\n'
-    '- in_excerpts: true if the EXCERPTS contain information that answers the question (even partly).\n'
+    '- in_excerpts: true if the EXCERPTS contain information that answers the question (even partly). '
+    "An excerpt's section heading counts: a list under the heading \"Domains of AI\" answers \"What are the domains of AI?\"\n"
     '- on_topic: true if the question is about the subject of the course or the selected lecture/topic, '
     "even when the excerpts don't answer it. Course-subject concepts, algorithms, definitions and examples are on topic. "
     "Sports, celebrities, food, weather, politics, small talk or a completely different subject are NOT on topic.\n"
@@ -52,6 +55,8 @@ GROUNDED_SYSTEM = (
     "You are CurioCortex, a university tutor. Answer the student's question using ONLY facts stated in the numbered "
     "EXCERPTS from their uploaded course material. Do not add outside facts, examples or numbers. "
     "Use formula only for a real mathematical equation that appears in the excerpts; otherwise null. "
+    "Each excerpt's section heading tells you what its text is about; a list under a heading that matches the "
+    "question answers it. "
     'If the excerpts do not actually answer the question, set "found" to false.\n'
     "Reply with JSON only: "
     '{"found": true|false, "heading": "short question-style title", '
@@ -164,11 +169,31 @@ def _syllabus(topics: list[dict]) -> str:
     return "; ".join(parts)[:2000]
 
 
+def _pages(meta: dict, file_type: str | None = None) -> str:
+    """Where a chunk is in its material: "p. 4", "pp. 4–5", "slide 7", "slides 7–8",
+    "image 2", or the time range of an audio transcript ("03:00–04:00")."""
+    if file_type == "audio":
+        topic = str(meta.get("topic") or "")
+        return topic.replace("Transcript ", "") if topic.startswith("Transcript ") else ""
+    start = int(meta.get("start_page") or 0)
+    end = max(int(meta.get("end_page") or 0), start)
+    if not start:
+        return ""
+    one, many = {"slides": ("slide", "slides"), "images": ("image", "images")}.get(file_type or "", ("p.", "pp."))
+    return f"{one} {start}" if end == start else f"{many} {start}–{end}"
+
+
 def _excerpts(hits: list[dict]) -> str:
-    return "\n\n".join(
-        f"[{i}] ({h['metadata'].get('filename', '')} p.{h['metadata'].get('start_page') or '?'}) {h['content']}"
-        for i, h in enumerate(hits, start=1)
-    )
+    """Numbered excerpts for the model. The section heading is included because it often
+    carries the meaning: a bare list under "Domains of AI" only answers "what are the
+    domains of AI?" if the model can see that heading."""
+    parts = []
+    for i, h in enumerate(hits, start=1):
+        meta = h["metadata"]
+        heading = str(meta.get("topic") or "").strip()
+        section = f", section: {heading}" if any(ch.isalpha() for ch in heading) else ""
+        parts.append(f"[{i}] ({meta.get('filename', '')} {_pages(meta) or 'p.?'}{section}) {h['content']}")
+    return "\n\n".join(parts)
 
 
 def _answer(question_text: str, course_name: str, focus: str, syllabus: str, hits: list[dict]) -> tuple[str, dict, list[dict]]:
@@ -249,16 +274,19 @@ def _answer_blocks(relevance: str, data: dict, sources: list[dict], focus: str, 
     seen = set()
     for h in sources:
         material_id = h["metadata"].get("material_id")
-        page = h["metadata"].get("start_page") or None
-        if (material_id, page) in seen or len(seen) >= MAX_CITATIONS:
+        m = db.one("SELECT title, file_type FROM materials WHERE material_id = ?", material_id) or {}
+        where = _pages(h["metadata"], m.get("file_type"))
+        if (material_id, where) in seen or len(seen) >= MAX_CITATIONS:
             continue
-        seen.add((material_id, page))
-        title = db.scalar("SELECT title FROM materials WHERE material_id = ?", material_id) or h["metadata"].get("filename")
+        seen.add((material_id, where))
+        title = m.get("title") or h["metadata"].get("filename")
+        page = int(h["metadata"].get("start_page") or 0) or None
         blocks.append({
             "type": "citation",
-            "label": f"{title}" + (f" · p. {page}" if page else ""),
+            "label": f"{title}" + (f" · {where}" if where else ""),
             "material_id": str(material_id),
-            "page": page,
+            "page": page if m.get("file_type") != "audio" else None,
+            "end_page": (int(h["metadata"].get("end_page") or 0) or page) if m.get("file_type") != "audio" else None,
         })
     return blocks, sources[0]
 
@@ -496,6 +524,8 @@ async def send(
     image_description = ""
     for f in files[:1]:
         ext = Path(f.filename or "").suffix.lower()
+        if (f.content_type or "").startswith("video/"):
+            raise HTTPException(422, media.VIDEO_NOT_ALLOWED)
         is_audio = ext in AUDIO_EXT or (f.content_type or "").startswith("audio/")
         if ext not in IMAGE_EXT and not is_audio:
             raise HTTPException(422, "The tutor accepts images (photos, screenshots, handwritten notes), voice questions and text.")
@@ -505,6 +535,9 @@ async def send(
         name = f"{uuid.uuid4().hex[:12]}{ext or '.webm'}"
         path = settings.upload_dir / "chat" / name
         path.write_bytes(data)
+        if is_audio and media.is_video(path):
+            path.unlink(missing_ok=True)
+            raise HTTPException(422, media.VIDEO_NOT_ALLOWED)
         attachment = {"url": f"chat/{name}", "name": f.filename or name, "kind": "audio" if is_audio else "image"}
         if is_audio:
             try:
@@ -516,8 +549,11 @@ async def send(
                 raise HTTPException(422, f"Voice questions can be up to {MAX_VOICE_SECONDS // 60} minutes long.")
             if not spoken["text"]:
                 raise HTTPException(422, "No speech was heard in the recording. Please try again.")
-            # Typed text (if any) + what was said; the language step below handles Urdu speech.
-            question = f"{question} {spoken['text']}".strip()
+            # Urdu speech is written down in Urdu script by Whisper; voice questions are
+            # shown (and answered) in Roman Urdu, so convert it first.
+            said = language.to_roman_urdu(spoken["text"]) if spoken["language"] == "ur" else spoken["text"]
+            # Typed text (if any) + what was said; the language step below handles Urdu.
+            question = f"{question} {said}".strip()
         else:
             try:
                 blocks = ingestion.extract_blocks(path)
@@ -530,6 +566,8 @@ async def send(
 
     # Language first: Roman Urdu / Urdu questions are translated to English before
     # searching the notes, because the course material is in English.
+    if question and not language.is_supported(question):
+        raise HTTPException(422, language.ONLY_ENGLISH_URDU)
     lang = language.detect(question) if question else language.ENGLISH
     question_en = language.to_english(question, lang) if lang != language.ENGLISH else question
 

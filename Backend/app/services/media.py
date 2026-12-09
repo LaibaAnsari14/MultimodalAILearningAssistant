@@ -1,13 +1,18 @@
 """
 Audio and image processing.
 
-Audio / video  -> text   with Whisper (faster-whisper, runs locally on the CPU).
-  * Lecture recordings and videos: speech in any language is turned into
+Audio -> text           with Whisper (faster-whisper, runs locally on the CPU).
+  * Only English and Urdu are supported. Whisper often labels spoken Urdu as
+    Hindi (they sound almost the same) and then writes it in Devanagari, so the
+    language is chosen between English and Urdu only, with Hindi's score
+    counted as Urdu, and the speech is then decoded in that language.
+  * Lecture recordings: Urdu speech is turned into
     ENGLISH text (Whisper's "translate" task when the speech isn't English), so
     it can be searched together with the English notes.
   * Tutor voice questions: speech is written down in the language it was spoken
-    (English, or Urdu in Urdu script), so the tutor's language step (see
-    language.py) answers in the student's language.
+    (English, or Urdu in Urdu script). The tutor then rewrites Urdu speech in
+    Roman Urdu (language.to_roman_urdu), so the question is shown and answered
+    in Roman Urdu.
 
 Image -> text            with a vision model through Ollama (VISION_MODEL).
   * OCR (Docling) only reads the words in an image. The vision model also
@@ -27,7 +32,6 @@ from ..config import settings
 log = logging.getLogger("curio.media")
 
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".ogg", ".webm", ".aac", ".flac", ".opus"}
-VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 WINDOW_SECONDS = 60  # transcript blocks of about one minute
@@ -37,6 +41,26 @@ _whisper_lock = threading.Lock()
 
 
 # ----------------------------------------------------------------- audio
+
+VIDEO_NOT_ALLOWED = "Video files are not allowed. Please upload audio only."
+
+
+def is_video(path: str | Path) -> bool:
+    """True if the file contains moving pictures (videos are not allowed in the project).
+
+    Looks at the real contents, not the extension, so a video renamed to .mp3 or a
+    .webm video is still caught. Cover art inside an MP3/M4A is a still picture and
+    doesn't count."""
+    import av  # type: ignore
+
+    try:
+        with av.open(str(path)) as container:
+            return any(
+                not (s.disposition & av.stream.Disposition.attached_pic) for s in container.streams.video
+            )
+    except Exception:  # noqa: BLE001  unreadable file: let the normal processing report it
+        return False
+
 
 
 def _model():
@@ -56,7 +80,7 @@ def _stamp(seconds: float) -> str:
 
 
 def _decode(path: str | Path):
-    """Any audio/video file -> 16 kHz mono float32 samples (what Whisper expects).
+    """Any audio file -> 16 kHz mono float32 samples (what Whisper expects).
 
     Done here instead of by faster-whisper, whose own decoder passes an argument
     that newer PyAV versions no longer accept."""
@@ -78,22 +102,37 @@ def _decode(path: str | Path):
     return np.concatenate(parts).astype(np.float32) / 32768.0
 
 
+SUPPORTED_SPEECH = ("en", "ur")
+_COUNTS_AS_URDU = ("ur", "hi")  # spoken Hindi and Urdu are nearly identical
+
+
+def speech_language(probs: list[tuple[str, float]] | None, detected: str | None) -> str:
+    """'en' or 'ur' from Whisper's language scores (Hindi counts as Urdu)."""
+    if not probs:
+        return "ur" if detected in _COUNTS_AS_URDU else "en"
+    p = dict(probs)
+    urdu = sum(p.get(code, 0.0) for code in _COUNTS_AS_URDU)
+    return "ur" if urdu > p.get("en", 0.0) else "en"
+
+
 def transcribe(path: str | Path, to_english: bool = False) -> dict:
-    """Speech -> text.
+    """Speech -> text. The speech is treated as English or Urdu only.
 
     to_english=False: text in the spoken language (Urdu speech -> Urdu script).
-    to_english=True:  non-English speech is translated into English by Whisper.
-    Returns {text, language, duration, segments: [{start, end, text}]}.
+    to_english=True:  Urdu speech is translated into English by Whisper.
+    Returns {text, language: "en"|"ur", duration, segments: [{start, end, text}]}.
     """
     model = _model()
     audio = _decode(path)
     with _whisper_lock:  # one transcription at a time (CPU-bound)
         # The language is detected from the first 30 s before any decoding happens
-        # (segments is a lazy generator), so switching to "translate" costs little.
-        segments, info = model.transcribe(audio, vad_filter=True, beam_size=1)
-        language = info.language
-        if to_english and language != "en":
-            segments, info = model.transcribe(audio, vad_filter=True, beam_size=1, task="translate")
+        # (segments is a lazy generator), so this first call costs little.
+        _, info = model.transcribe(audio, vad_filter=True, beam_size=1)
+        language = speech_language(info.all_language_probs, info.language)
+        if language != info.language:
+            log.info("Whisper heard %r; treating the speech as %r", info.language, language)
+        task = "translate" if to_english and language != "en" else "transcribe"
+        segments, info = model.transcribe(audio, vad_filter=True, beam_size=1, language=language, task=task)
         segs = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segments if s.text.strip()]
     return {
         "text": " ".join(s["text"] for s in segs),

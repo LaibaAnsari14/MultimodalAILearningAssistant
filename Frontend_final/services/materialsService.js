@@ -23,7 +23,7 @@ import ApiService from "./apiClient";
  * @typedef {Object} MaterialItem
  * @property {string} id
  * @property {string} title
- * @property {"pdf"|"images"|"handwritten"|"audio"|"video"|"text"} type
+ * @property {"pdf"|"images"|"handwritten"|"audio"|"text"} type
  * @property {{name: string, role: "teacher"|"student"|"me"}} uploader
  * @property {number|null} pageCount
  * @property {number|null} fileCount

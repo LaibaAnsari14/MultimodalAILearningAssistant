@@ -1,7 +1,7 @@
 """
 Material processing pipeline (runs in the background after an upload).
 
-  uploaded (10%) -> extracting (35%, Docling text + OCR; Whisper for audio/video;
+  uploaded (10%) -> extracting (35%, Docling text + OCR; Whisper for audio;
   vision-model descriptions for images) -> analyzing (65%,
   headings -> topics) -> indexing (85%, embeddings -> ChromaDB + document_chunks)
   -> indexed (100%)
@@ -23,6 +23,9 @@ from .notify import notify, notify_students_of_material
 log = logging.getLogger("curio.ingestion")
 
 TARGET_CHUNK = 800
+# A chunk ends at a page break once it has this much text, so most chunks sit on
+# exactly one page and tutor citations can name that page.
+MIN_PAGE_CHUNK = 200
 MAX_CHUNK = 1200
 MAX_SUBTOPICS = 8
 
@@ -101,7 +104,9 @@ def _split_sentences(text: str) -> list[str]:
 
 
 def make_chunks(blocks: list[dict]) -> list[dict]:
-    """Group blocks by heading into ~800-char chunks, tracking page ranges."""
+    """Group blocks by heading into ~800-char chunks, tracking page ranges.
+    A new chunk starts at a page break (unless the current one is still very short),
+    so citations can point at an exact page."""
     chunks: list[dict] = []
     current = None
 
@@ -113,7 +118,12 @@ def make_chunks(blocks: list[dict]) -> list[dict]:
 
     for block in blocks:
         for sentence in _split_sentences(block["text"]):
-            if current and (current["topic"] != block["heading"] or len(current["content"]) + len(sentence) + 1 > TARGET_CHUNK):
+            new_page = bool(current and block["page"] and current["end_page"] and block["page"] != current["end_page"])
+            if current and (
+                current["topic"] != block["heading"]
+                or len(current["content"]) + len(sentence) + 1 > TARGET_CHUNK
+                or (new_page and len(current["content"]) >= MIN_PAGE_CHUNK)
+            ):
                 flush()
             if current is None:
                 current = {"topic": block["heading"], "content": sentence, "start_page": block["page"] or 0, "end_page": block["page"] or 0}
@@ -257,7 +267,7 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
     # 1) Extraction -------------------------------------------------------
     _stage(material_id, "extracting", 35)
     duration = None
-    if file_type in ("audio", "video"):
+    if file_type == "audio":
         # Speech -> English text with Whisper (Urdu lectures are translated), ~1-minute blocks.
         blocks, duration = [], 0
         for f in files:

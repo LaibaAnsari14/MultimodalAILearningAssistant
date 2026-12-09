@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from .config import settings
 from .db import Db, get_db
-from .routers import admin, auth, exam_prep, materials, notifications, practice, progress, student, teacher, tutor
+from .routers import admin, auth, avatar, exam_prep, materials, notifications, practice, progress, student, teacher, tutor
 from .services import llm, schema
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -38,12 +38,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.frontend_origins,
+    # Local development: the Next.js dev server moves to 3001, 3002... when 3000 is busy.
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-for r in (auth, student, notifications, materials, practice, exam_prep, tutor, progress, teacher, admin):
+for r in (auth, avatar, student, notifications, materials, practice, exam_prep, tutor, progress, teacher, admin):
     app.include_router(r.router)
 
 

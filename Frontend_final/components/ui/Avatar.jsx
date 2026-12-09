@@ -1,5 +1,9 @@
 /* eslint-disable @next/next/no-img-element */
+import { API_BASE_URL } from "@/config/api";
 import { getInitials } from "@/lib/format";
+
+/** Backend photos come as "/avatars/…"; load them from the API server. */
+const resolve = (src) => (src && src.startsWith("/avatars/") ? `${API_BASE_URL}${src}` : src);
 
 /** Circular avatar: photo when `src` is set, otherwise initials. */
 export default function Avatar({ name, src, className = "w-[44px] h-[44px] text-[15px]" }) {
@@ -9,7 +13,7 @@ export default function Avatar({ name, src, className = "w-[44px] h-[44px] text-
       aria-label={name}
       title={name}
     >
-      {src ? <img src={src} alt="" className="w-full h-full object-cover" /> : getInitials(name)}
+      {src ? <img src={resolve(src)} alt="" className="w-full h-full object-cover" /> : getInitials(name)}
     </div>
   );
 }

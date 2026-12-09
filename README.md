@@ -57,17 +57,17 @@ See **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)** for how every feature works and which
 
 1. **Teacher** → Uploads: pick course, section (or *All Sections*), week, file → *Upload & Process*.
    The processing screen shows: upload → text extraction & OCR (Docling) → topic detection → semantic index (ChromaDB).
-   Audio and video lectures are transcribed with Whisper (Urdu speech is translated to English); images also get a description of the diagram from the vision model.
+   Audio lectures are transcribed with Whisper (Urdu speech is translated to English); images also get a description of the diagram from the vision model.
    Headings in the material become the week's sub-topics in the **Topic Tracker**; enrolled students get a notification.
 2. **Students** see the material under Materials, and the AI features (Tutor, Summary, Quiz, Flashcards) work from the indexed text.
-3. **Exam preparation** (`/exam-prep`): by default weeks 1–8 = mid-terms, 9–16 = finals; the course's teachers can change the weeks on their **Exams** screen. Topics marked taught by *every* teacher of a course become common topics; exam summaries and quizzes are generated only from them.
+3. **Exam preparation** (`/exam-prep`): by default weeks 1–8 = mid-terms, 9–16 = finals; the course's teachers can change the weeks on their **Exams** screen. Topics marked taught by *every* teacher of a course become common topics; teachers can also add topics from any week (a whole week or one topic) or remove topics. Exam summaries and quizzes are generated only from the resulting exam topics.
 4. The **tutor** understands English, Roman Urdu and Urdu: non-English questions are translated to English for the search, then the answer is shown in Urdu (written by `gemma3:4b`) with an English definition and an exam-answer tip. Students can also ask by **voice** (mic button, Whisper) or attach a **photo/diagram** (OCR + vision description). The app's own interface stays in English.
 5. A student can upload their own material; choosing **Public** sends a review request to the section's teacher (approve once / always, or decline with a note).
 
 ## Notes
 
 - Ollama runs on CPU here with `qwen2.5:7b`: tutor answers take ~30 s (measured). Summaries and quizzes were ~45 s and ~2–3 min with the older 3B model and will be somewhat slower now. To trade quality for speed, set `OLLAMA_MODEL=qwen2.5:3b` in `Backend/.env`.
-- The tutor accepts text, images (OCR + vision description) and voice questions (up to 3 minutes). Uploaded audio/video materials are transcribed so the tutor, summaries and quizzes can use them.
+- The tutor accepts text, images (OCR + vision description) and voice questions (up to 3 minutes). Uploaded audio materials are transcribed (video uploads are not allowed) so the tutor, summaries and quizzes can use them.
 - Urdu questions take longer (two models are used; see HOW_IT_WORKS.md section 16). Set `TUTOR_TRANSLATION_MODEL=` (empty) to use only Qwen, which is faster but writes poorer Urdu.
 - No mail server is configured: **Forgot password** logs the reset link in the backend console (valid 15 min); it opens `/reset-password`.
 - Backend configuration lives in `Backend/.env` (see `Backend/.env.example`).

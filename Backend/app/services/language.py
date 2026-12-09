@@ -28,7 +28,14 @@ ENGLISH, ROMAN_URDU, URDU = "english", "roman_urdu", "urdu"
 LABELS = {ENGLISH: "English", ROMAN_URDU: "Roman Urdu", URDU: "Urdu"}
 
 _URDU_SCRIPT = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
-_OTHER_SCRIPT = re.compile(r"[぀-ヿ㐀-鿿가-힯Ѐ-ӿ]")  # CJK, Hangul, Cyrillic
+# Letters only Urdu uses (not Arabic / Persian): ٹ ڈ ڑ ں ھ ہ ۂ ے ۓ
+_URDU_ONLY = re.compile(r"[ٹڈڑںھہۂےۓ]")
+# Scripts of languages other than English and Urdu: Greek, Cyrillic, Armenian, Hebrew,
+# Indic (Devanagari/Hindi, Bengali, Gurmukhi, Gujarati, Tamil, ...), Sinhala, Thai, Lao,
+# Tibetan, Georgian, Hangul, Japanese kana and Chinese characters.
+_OTHER_SCRIPT = re.compile(r"[Ͱ-ϿЀ-ӿԱ-֏֐-׿ऀ-෿฀-໿ༀ-࿿Ⴀ-ჿᄀ-ᇿ぀-ヿ㐀-鿿가-힯]")
+
+ONLY_ENGLISH_URDU = "Please ask in English or Urdu (Urdu script or Roman Urdu). Other languages aren't supported."
 
 # Common Roman Urdu words that are not English words (or are very rare in English).
 _ROMAN_URDU_WORDS = {
@@ -46,6 +53,20 @@ _ROMAN_URDU_WORDS = {
 }
 # Short words that are also English; they count only together with clearer Urdu words.
 _AMBIGUOUS = {"me", "to", "or", "he", "do", "main", "kam", "par", "pe", "ho", "jo", "se", "ya", "ye"}
+
+
+def is_supported(text: str) -> bool:
+    """False when the text is written in a language other than English / Urdu:
+    another script (Hindi Devanagari, Chinese, ...), or Arabic-script text with
+    none of the letters only Urdu uses (Arabic, Persian)."""
+    text = text or ""
+    letters = re.sub(r"[\s\d\W_]", "", text)
+    if letters and len(_OTHER_SCRIPT.findall(text)) >= max(2, len(letters) // 5):
+        return False
+    arabic_script = len(_URDU_SCRIPT.findall(text))
+    if arabic_script >= 15 and not _URDU_ONLY.search(text):
+        return False
+    return True
 
 
 def detect(text: str) -> str:
@@ -78,6 +99,41 @@ def detect(text: str) -> str:
     except Exception:  # noqa: BLE001 - detection must never block the answer
         log.exception("Language detection failed; treating the question as English")
         return ENGLISH
+
+
+_ROMANIZE_EXAMPLE = (
+    'Urdu: "بی ایف ایس کیا ہوتا ہے اور یہ queue کیوں استعمال کرتا ہے؟"\n'
+    'Roman Urdu: "BFS kya hota hai aur yeh queue kyun use karta hai?"'
+)
+
+
+def to_roman_urdu(text: str) -> str:
+    """Urdu script -> Roman Urdu (same words, written in English letters, as
+    Pakistani students type them). Used for voice questions, which Whisper writes
+    in Urdu script. Checked, with one retry; returns the input if it fails."""
+    if not text.strip() or not _URDU_SCRIPT.search(text):
+        return text
+    system = (
+        "Rewrite the Urdu text in Roman Urdu: the SAME words written with English letters, the way "
+        "Pakistani students type on their phones (e.g. kya, hai, kyun, mein, karta). This is transliteration, "
+        "NOT translation: do not translate into English and do not change the meaning. Write English and "
+        "technical words (BFS, queue, algorithm) in normal English spelling. Output only the Roman Urdu text.\n"
+        f"Example:\n{_ROMANIZE_EXAMPLE}"
+    )
+    model = settings.tutor_translation_model or None
+    for attempt in range(2):
+        try:
+            out = llm.chat_text(system, text[:2000], temperature=0 if attempt == 0 else 0.3, model=model)
+        except Exception:  # noqa: BLE001 - never block the question
+            log.exception("Roman Urdu conversion failed")
+            break
+        out = out.strip().strip('"').strip()
+        if out.lower().startswith("roman urdu:"):
+            out = out.split(":", 1)[1].strip().strip('"')
+        if out and not _URDU_SCRIPT.search(out) and not _OTHER_SCRIPT.search(out):
+            return out
+        log.warning("Roman Urdu conversion came back in the wrong script (attempt %s)", attempt + 1)
+    return text
 
 
 def to_english(text: str, language: str) -> str:

@@ -123,7 +123,6 @@ const UPLOAD_TYPE_LABELS = {
   images: "Images",
   handwritten: "Handwritten Notes",
   audio: "Audio",
-  video: "Video",
   text: "Text note",
 };
 
@@ -150,7 +149,6 @@ const TYPE_LABELS = {
   images: "Images",
   handwritten: "Handwritten Notes",
   audio: "Audio",
-  video: "Video",
   image: "Image",
   text: "Note",
   slides: "Slides",

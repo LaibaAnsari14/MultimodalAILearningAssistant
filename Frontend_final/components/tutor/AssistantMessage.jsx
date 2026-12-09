@@ -93,7 +93,7 @@ export default function AssistantMessage({ message }) {
           {citations.map((c, i) => (
             <Link
               key={`cite-${i}`}
-              href={ROUTES.material(c.materialId)}
+              href={ROUTES.material(c.materialId, c.page)}
               className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#D9F1F4] text-[#1593A6] text-[11px] lg:text-[12px] font-semibold transition-colors hover:bg-[#C8EBF0] focus:outline-none focus-visible:ring-2 focus-visible:ring-curio-accent"
             >
               <BookOpenText className="w-[13px] h-[13px]" strokeWidth={2} aria-hidden="true" />

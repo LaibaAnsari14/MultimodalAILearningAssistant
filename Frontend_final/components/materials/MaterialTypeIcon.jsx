@@ -7,7 +7,6 @@ import {
   Images,
   NotebookPen,
   Presentation,
-  Video,
 } from "lucide-react";
 import { tone } from "@/lib/tones";
 
@@ -16,7 +15,6 @@ const TYPES = {
   pdf: { icon: FileText, tone: "indigo" },
   slides: { icon: Presentation, tone: "indigo" },
   audio: { icon: AudioLines, tone: "cyan" },
-  video: { icon: Video, tone: "rose" },
   image: { icon: ImageIcon, tone: "amber" },
   images: { icon: Images, tone: "cyan" },
   handwritten: { icon: NotebookPen, tone: "amber" },

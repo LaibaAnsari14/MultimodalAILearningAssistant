@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AudioLines, ChevronRight, FileText, Image as ImageIcon, Presentation, Video } from "lucide-react";
+import { AudioLines, ChevronRight, FileText, Image as ImageIcon, Presentation } from "lucide-react";
 import ROUTES from "@/config/routes";
 import Card from "@/components/ui/Card";
 
@@ -9,7 +9,6 @@ const TYPES = {
   slides: { icon: Presentation, tile: "bg-[#E4E6F8] text-curio-accent", tag: "SLIDES", tagClass: "text-curio-accent" },
   note: { icon: ImageIcon, tile: "bg-[#DDF0F4] text-[#1593A6]", tag: "NOTE", tagClass: "text-[#1593A6]" },
   audio: { icon: AudioLines, tile: "bg-[#DDF0F4] text-[#1593A6]", tag: "AUDIO", tagClass: "text-[#1593A6]" },
-  video: { icon: Video, tile: "bg-[#F6E2E6] text-[#D04A5A]", tag: "VIDEO", tagClass: "text-[#D04A5A]" },
 };
 
 /**

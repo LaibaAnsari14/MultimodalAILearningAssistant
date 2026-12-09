@@ -1,5 +1,6 @@
 """Teacher endpoints: dashboard, profile, topic tracker, uploads, student upload reviews,
-exam coverage (topics every teacher of a course has taught) and section rosters."""
+exam coverage (topics every teacher of a course has taught).
+Teachers never see student rosters or student performance."""
 
 import json
 
@@ -39,7 +40,6 @@ def _grouped_courses(db: Db, teacher_id: int) -> list[dict]:
         c["sections"].append({
             "allocation_id": str(a["allocation_id"]), "section": a["section_name"],
             "taught_percent": academic.coverage_percent(db, a["course_id"], a["session_id"], a["allocation_id"]),
-            "students": db.scalar("SELECT COUNT(*) FROM enrollments WHERE allocation_id = ?", a["allocation_id"]),
         })
     return list(courses.values())
 
@@ -195,8 +195,8 @@ async def upload(
         if not target_alloc:
             raise HTTPException(403, "You don't teach this section.")
     kind = {"pdf": "document", "image": "images", "voice": "audio"}.get(type, type)
-    if kind not in ("document", "images", "handwritten", "audio", "video"):
-        raise HTTPException(422, "Unsupported material type.")
+    if kind not in ("document", "images", "handwritten", "audio"):
+        raise HTTPException(422, "Unsupported material type. Videos are not allowed.")
 
     name = title.strip() or (file[0].filename or "Lecture material").rsplit(".", 1)[0]
     # The Topic Tracker is organised by week, so every lecture upload needs one.
@@ -356,8 +356,9 @@ def exam_coverage(
     user: CurrentUser = Depends(require_teacher),
     db: Db = Depends(get_db),
 ):
-    """Which topics of the exam weeks every teacher of the course has taught.
-    Students' exam summaries and quizzes use only these common topics."""
+    """Which topics of the exam weeks every teacher of the course has taught, the
+    topics teachers included / excluded, and lectures of other weeks that can be added.
+    Students' exam summaries and quizzes use only the exam topics."""
     allocations = academic.teacher_allocations(db, user.id)
     if not allocations:
         return {"courses": [], "course": None}
@@ -373,7 +374,7 @@ def exam_coverage(
         "course": {"id": str(a["course_id"]), "code": a["course_code"], "title": a["course_name"]},
         "me": str(user.id),
         **window,
-        **exam.coverage_payload(cov),
+        **exam.coverage_payload(cov, editable=True),
     }
 
 
@@ -404,53 +405,41 @@ def set_exam_weeks(body: ExamWeeksIn, user: CurrentUser = Depends(require_teache
     return exam.exam_window(session, body.exam, db, a["course_id"])
 
 
-# ----------------------------------------------------------------- students (roster)
+class ExamTopicsIn(BaseModel):
+    course_id: int
+    exam: str = Field(pattern="^(mids|finals)$")
+    topic_ids: list[int] = Field(min_length=1, max_length=500)
+    include: bool
 
 
-@router.get("/students")
-def students(allocation_id: int | None = Query(default=None), user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
-    """Students of one of the teacher's sections with their quiz performance in that course."""
-    allocations = academic.teacher_allocations(db, user.id)
-    if not allocations:
-        return {"allocations": [], "allocation": None, "students": []}
-    a = next((x for x in allocations if x["allocation_id"] == allocation_id), allocations[0])
-    rows = db.all(
-        """
-        SELECT s.student_id, s.sname, s.roll_number, u.last_login_at,
-               (SELECT AVG(CAST(qa.total_score AS FLOAT) / NULLIF(q.total_questions, 0)) * 100
-                  FROM quiz_attempts qa JOIN quizzes q ON q.quiz_id = qa.quiz_id
-                 WHERE qa.student_id = s.student_id AND q.course_id = ? AND qa.finished_at IS NOT NULL) AS quiz_avg,
-               (SELECT COUNT(*) FROM quiz_attempts qa JOIN quizzes q ON q.quiz_id = qa.quiz_id
-                 WHERE qa.student_id = s.student_id AND q.course_id = ? AND qa.finished_at IS NOT NULL) AS quizzes,
-               (SELECT MAX(created_at) FROM study_activity sa WHERE sa.user_id = s.student_id AND sa.course_id = ?) AS last_active
-        FROM enrollments e
-        JOIN students s ON s.student_id = e.student_id
-        JOIN users u    ON u.user_id = s.student_id
-        WHERE e.allocation_id = ?
-        ORDER BY s.roll_number
-        """,
-        a["course_id"], a["course_id"], a["course_id"], a["allocation_id"],
-    )
-    weak = {}
-    for r in db.all(
-        "SELECT sp.student_id, t.topic_name FROM student_progress sp JOIN topics t ON t.topic_id = sp.topic_id "
-        "JOIN enrollments e ON e.student_id = sp.student_id AND e.allocation_id = ? WHERE sp.course_id = ? AND sp.is_weak_point = 1",
-        a["allocation_id"], a["course_id"],
-    ):
-        weak.setdefault(r["student_id"], []).append(r["topic_name"])
-    return {
-        "allocations": [
-            {"id": str(x["allocation_id"]), "label": f"{x['course_code']} · {academic.abbreviation(x['course_name'])} · Section {x['section_name']}"}
-            for x in allocations
-        ],
-        "allocation": {"id": str(a["allocation_id"]), "code": a["course_code"], "name": a["course_name"], "section": a["section_name"]},
-        "students": [
-            {
-                "id": str(r["student_id"]), "name": r["sname"], "roll_number": r["roll_number"],
-                "quiz_average_percent": None if r["quiz_avg"] is None else round(r["quiz_avg"]),
-                "quizzes_taken": r["quizzes"], "weak_topics": weak.get(r["student_id"], [])[:5],
-                "last_active_at": r["last_active"] or r["last_login_at"],
-            }
-            for r in rows
-        ],
-    }
+def _exam_context(db: Db, teacher_id: int, course_id: int, exam_type: str) -> tuple[dict, dict]:
+    a = next((x for x in academic.teacher_allocations(db, teacher_id) if x["course_id"] == course_id), None)
+    if not a:
+        raise HTTPException(403, "You don't teach this course.")
+    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    return a, exam.exam_window(session, exam_type, db, a["course_id"])
+
+
+@router.put("/exam-topics")
+def set_exam_topics(body: ExamTopicsIn, user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
+    """Include or exclude topics (or whole lectures, from any week) for one exam of the
+    course. Applies to every section and teacher of the course."""
+    a, window = _exam_context(db, user.id, body.course_id, body.exam)
+    try:
+        exam.set_topics(db, a["course_id"], a["session_id"], window, body.topic_ids, body.include, user.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return exam_coverage(body.course_id, body.exam, user, db)
+
+
+@router.delete("/exam-topics")
+def reset_exam_topics(
+    course_id: int = Query(),
+    exam_type: str = Query(alias="exam", pattern="^(mids|finals)$"),
+    user: CurrentUser = Depends(require_teacher),
+    db: Db = Depends(get_db),
+):
+    """Undo every included / excluded topic of one exam (back to the common topics of its weeks)."""
+    a, _ = _exam_context(db, user.id, course_id, exam_type)
+    exam.reset_topics(db, a["course_id"], a["session_id"], exam_type)
+    return exam_coverage(course_id, exam_type, user, db)

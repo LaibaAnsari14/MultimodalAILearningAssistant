@@ -16,7 +16,7 @@ const MOCK_DELAY_MS = 500;
  * @typedef {Object} Material
  * @property {string} id
  * @property {string} title
- * @property {"pdf"|"audio"|"image"|"video"|"text"|"slides"} type
+ * @property {"pdf"|"audio"|"image"|"text"|"slides"} type
  * @property {number|null} pageCount
  * @property {number|null} durationSeconds
  * @property {Date} updatedAt

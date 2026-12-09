@@ -43,9 +43,9 @@ def notify_students_of_material(db: Db, material: dict, teacher_name: str) -> in
             "WHERE a.offered_id = ?",
             material["offered_id"],
         )
-    kind = {"audio": "audio", "image": "image", "images": "image", "video": "video"}.get(material["file_type"], "pdf")
-    label = {"audio": "Listen to notes", "video": "Watch video"}.get(kind, "View material")
-    noun = {"audio": "audio", "video": "video", "image": "images"}.get(kind, "material")
+    kind = {"audio": "audio", "image": "image", "images": "image"}.get(material["file_type"], "pdf")
+    label = {"audio": "Listen to notes"}.get(kind, "View material")
+    noun = {"audio": "audio", "image": "images"}.get(kind, "material")
     for s in students:
         notify(
             db,

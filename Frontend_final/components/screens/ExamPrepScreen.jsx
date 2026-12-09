@@ -69,7 +69,7 @@ export default function ExamPrepScreen() {
   const select = (next) => router.replace(ROUTES.examPrep(next.courseId ?? courseId, next.exam ?? exam));
 
   const c = data?.coverage;
-  const canGenerate = Boolean(c?.commonTopicsCount) && data?.commonMaterials.length > 0;
+  const canGenerate = Boolean(c?.examTopicsCount) && data?.commonMaterials.length > 0;
   const saved = data ? data.summaries.length + data.quizzes.length : 0;
 
   const generate = async (kind) => {
@@ -126,7 +126,7 @@ export default function ExamPrepScreen() {
             </span>
             <span className="text-curio-muted">
               {" "}
-              · {c.commonTopicsCount} {c.commonTopicsCount === 1 ? "topic" : "topics"} taught by all teachers
+              · {c.examTopicsCount} {c.examTopicsCount === 1 ? "topic" : "topics"} in this exam
             </span>
           </p>
 
@@ -155,8 +155,8 @@ export default function ExamPrepScreen() {
               {actionError ||
                 (busy
                   ? "This can take a minute or two."
-                  : c.commonTopicsCount === 0
-                    ? "Available once all your teachers have marked a topic of these weeks as taught."
+                  : c.examTopicsCount === 0
+                    ? "Available once your teachers have taught or added a topic for this exam."
                     : "The lecture material for these topics is still being processed.")}
             </p>
           )}

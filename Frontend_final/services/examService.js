@@ -4,7 +4,8 @@
  * plus the shared "coverage" model used by the student, teacher and admin exam screens.
  *
  * Coverage = which topics of the exam weeks every teacher of a course has marked
- * as taught ("common topics"). Exam summaries and quizzes use only those topics.
+ * as taught ("common topics"), plus topics teachers included (from any week) and
+ * minus those they excluded = the exam topics. Exam summaries and quizzes use only those.
  */
 
 import { ENDPOINTS, USE_MOCK_API } from "@/config/api";
@@ -28,11 +29,51 @@ function ensureApi() {
  * @property {number} maxWeek          - last week a teacher can pick
  * @property {number} currentWeek
  * @property {{id: string, name: string, sections: string[], taughtCount: number}[]} teachers
- * @property {{id: string, weekNo: number, title: string, status: "common"|"partial"|"none",
- *   commonCount: number, topicCount: number, taughtBy: string[],
- *   topics: {id: string, title: string, common: boolean, taughtBy: string[]}[]}[]} lectures
- * @property {number} commonTopicsCount
+ * @property {ExamLecture[]} lectures      - exam weeks + lectures of other weeks with an included topic
+ * @property {ExamLecture[]} otherLectures - (teacher only) lectures of other weeks that can be added
+ * @property {number} examTopicsCount      - topics in the exam
+ * @property {number} commonTopicsCount    - topics of the exam weeks taught by all teachers
+ * @property {number} addedCount           - topics teachers included
+ * @property {number} removedCount         - topics teachers excluded
  */
+
+/**
+ * @typedef {Object} ExamLecture
+ * @property {string} id
+ * @property {number} weekNo
+ * @property {string} title
+ * @property {"common"|"partial"|"none"} status - taught by all teachers?
+ * @property {boolean} inWindow     - in the exam weeks
+ * @property {number} commonCount
+ * @property {number} includedCount - topics in the exam
+ * @property {number} topicCount
+ * @property {boolean} included     - every topic is in the exam
+ * @property {"added"|"removed"|null} change - for a lecture without sub-topics
+ * @property {string[]} taughtBy
+ * @property {{id: string, title: string, common: boolean, included: boolean, change: "added"|"removed"|null, taughtBy: string[]}[]} topics
+ */
+
+const toLecture = (l) => ({
+  id: l.id,
+  weekNo: l.week_no,
+  title: l.title,
+  status: l.status,
+  inWindow: l.in_window ?? true,
+  commonCount: l.common_count,
+  includedCount: l.included_count ?? l.common_count,
+  topicCount: l.topic_count,
+  included: l.included ?? l.status === "common",
+  change: l.change ?? null,
+  taughtBy: l.taught_by,
+  topics: l.topics.map((t) => ({
+    id: t.id,
+    title: t.title,
+    common: t.common,
+    included: t.included ?? t.common,
+    change: t.change ?? null,
+    taughtBy: t.taught_by,
+  })),
+});
 
 /** API coverage payload -> ExamCoverage (camelCase). */
 export function toCoverage(raw) {
@@ -50,17 +91,12 @@ export function toCoverage(raw) {
     currentWeek: raw.current_week,
     totalWeeks: raw.total_weeks,
     teachers: (raw.teachers ?? []).map((t) => ({ id: t.id, name: t.name, sections: t.sections, taughtCount: t.taught_count })),
-    lectures: (raw.lectures ?? []).map((l) => ({
-      id: l.id,
-      weekNo: l.week_no,
-      title: l.title,
-      status: l.status,
-      commonCount: l.common_count,
-      topicCount: l.topic_count,
-      taughtBy: l.taught_by,
-      topics: l.topics.map((t) => ({ id: t.id, title: t.title, common: t.common, taughtBy: t.taught_by })),
-    })),
+    lectures: (raw.lectures ?? []).map(toLecture),
+    otherLectures: (raw.other_lectures ?? []).map(toLecture),
+    examTopicsCount: raw.exam_topics_count ?? 0,
     commonTopicsCount: raw.common_topics_count ?? 0,
+    addedCount: raw.added_count ?? 0,
+    removedCount: raw.removed_count ?? 0,
   };
 }
 

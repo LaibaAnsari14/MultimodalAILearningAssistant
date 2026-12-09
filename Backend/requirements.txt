@@ -12,3 +12,4 @@ PyJWT
 bcrypt
 faster-whisper
 av
+pillow

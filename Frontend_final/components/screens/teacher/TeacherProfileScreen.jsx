@@ -9,7 +9,7 @@ import authService from "@/services/authService";
 import useAsyncData from "@/hooks/useAsyncData";
 
 import Card from "@/components/ui/Card";
-import Avatar from "@/components/ui/Avatar";
+import AvatarEditor from "@/components/profile/AvatarEditor";
 import ListRow from "@/components/ui/ListRow";
 import ErrorState from "@/components/ui/ErrorState";
 import TeacherTopBar from "@/components/teacher/TeacherTopBar";
@@ -45,7 +45,7 @@ export default function TeacherProfileScreen() {
         <>
           <Card className="mt-5 px-4 py-4 lg:px-5 motion-safe:animate-fadeUp">
             <div className="flex items-center gap-4">
-              <Avatar name={p.fullName} src={p.avatarUrl} className="w-[56px] h-[56px] lg:w-[64px] lg:h-[64px] text-[18px]" />
+              <AvatarEditor name={p.fullName} src={p.avatarUrl} className="w-[56px] h-[56px] lg:w-[64px] lg:h-[64px] text-[18px]" />
               <div className="min-w-0">
                 <p className="text-[19px] lg:text-[21px] font-bold text-curio-ink">{p.fullName}</p>
                 <p className="text-[11.5px] text-curio-muted">{[p.designation, p.department].filter(Boolean).join(" • ")}</p>

@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Loader2, Pencil } from "lucide-react";
+import { ListChecks, Loader2, Pencil, RotateCcw } from "lucide-react";
 
 import teacherService from "@/services/teacherService";
 import useAsyncData from "@/hooks/useAsyncData";
@@ -45,7 +45,12 @@ function ExamWeeks({ courseId, coverage: c, onSaved }) {
           <span className="font-bold">
             Weeks {c.fromWeek}–{c.toWeek}
           </span>
-          <span className="text-curio-muted"> · {c.commonTopicsCount} common {c.commonTopicsCount === 1 ? "topic" : "topics"}</span>
+          <span className="text-curio-muted">
+            {" "}
+            · {c.examTopicsCount} {c.examTopicsCount === 1 ? "topic" : "topics"} in the exam
+            {c.addedCount ? ` · ${c.addedCount} added` : ""}
+            {c.removedCount ? ` · ${c.removedCount} removed` : ""}
+          </span>
         </p>
         <button
           type="button"
@@ -120,9 +125,83 @@ function ExamWeeks({ courseId, coverage: c, onSaved }) {
 }
 
 /**
- * Teacher screen: Exams. For the mid-term or final, the weeks it covers (editable,
- * shared by all teachers of the course) and which lectures every teacher has taught.
- * Students' exam summaries and quizzes use only the topics taught by all teachers.
+ * Exam topics with checkboxes: include / exclude topics or whole lectures of the
+ * exam weeks, and add lectures (or single topics) from other weeks.
+ */
+function ExamTopicsEditor({ courseId, coverage: c, me, onChanged, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const run = async (action) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await onChanged();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (topicIds, include) => run(() => teacherService.setExamTopics({ courseId, exam: c.exam, topicIds, include }));
+  const reset = () => run(() => teacherService.resetExamTopics(courseId, c.exam));
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="flex-1 min-w-[220px] text-[12.5px] text-curio-muted">
+          Tick the topics this exam covers. By default it covers the topics of weeks {c.fromWeek}–{c.toWeek} taught by every
+          teacher. Changes apply to every section and teacher of this course.
+        </p>
+        {busy && <Loader2 className="w-4 h-4 animate-spin text-curio-muted" aria-label="Saving" />}
+        {c.addedCount + c.removedCount > 0 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={reset}
+            className="inline-flex items-center gap-1 text-[13px] font-semibold text-curio-accent hover:underline disabled:opacity-50"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            Reset topics
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onDone}
+          className="h-[32px] px-4 rounded-[10px] bg-curio-primary text-white text-[13px] font-semibold hover:bg-curio-accent"
+        >
+          Done
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mb-2 text-[12.5px] text-[#D63A4A]">
+          {error}
+        </p>
+      )}
+
+      <CoverageBoard coverage={c} highlightTeacher={me} showTeachers onToggle={toggle} busy={busy} />
+
+      <h2 className="mt-6 mb-1 text-[14px] font-bold text-curio-ink">Add from other weeks</h2>
+      <p className="mb-2 text-[12.5px] text-curio-muted">Tick a lecture to add the whole week, or open it to add single topics.</p>
+      <CoverageBoard
+        coverage={c}
+        lectures={c.otherLectures}
+        showTeachers
+        onToggle={toggle}
+        busy={busy}
+        emptyText="Every other lecture of this course is already in the exam."
+      />
+    </div>
+  );
+}
+
+/**
+ * Teacher screen: Exams. For the mid-term or final, the weeks it covers and its
+ * topics (both editable, shared by all teachers of the course). By default an exam
+ * covers the topics of its weeks every teacher has taught; teachers can add topics
+ * from any week or remove topics. Students' exam summaries and quizzes use only
+ * the exam topics.
  */
 export default function TeacherExamScreen() {
   const router = useRouter();
@@ -130,6 +209,7 @@ export default function TeacherExamScreen() {
   const params = useSearchParams();
   const courseParam = params.get("course") || undefined;
   const [exam, setExam] = useState(undefined);
+  const [editingTopics, setEditingTopics] = useState(false);
 
   const fetcher = useCallback(() => teacherService.getExamCoverage(courseParam, exam), [courseParam, exam]);
   const { data, loading, error, reload } = useAsyncData(fetcher);
@@ -170,7 +250,30 @@ export default function TeacherExamScreen() {
           </div>
 
           <div className="mt-4">
-            <CoverageBoard key={`${data.course.id}-${c.exam}-${c.fromWeek}-${c.toWeek}`} coverage={c} highlightTeacher={data.me} showTeachers />
+            {editingTopics ? (
+              <ExamTopicsEditor
+                key={`${data.course.id}-${c.exam}`}
+                courseId={data.course.id}
+                coverage={c}
+                me={data.me}
+                onChanged={reload}
+                onDone={() => setEditingTopics(false)}
+              />
+            ) : (
+              <>
+                <div className="mb-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setEditingTopics(true)}
+                    className="inline-flex items-center gap-1 text-[13px] font-semibold text-curio-accent hover:underline"
+                  >
+                    <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+                    Edit topics
+                  </button>
+                </div>
+                <CoverageBoard key={`${data.course.id}-${c.exam}-${c.fromWeek}-${c.toWeek}`} coverage={c} highlightTeacher={data.me} showTeachers />
+              </>
+            )}
           </div>
         </>
       )}

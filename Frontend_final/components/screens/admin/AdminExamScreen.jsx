@@ -69,7 +69,9 @@ export default function AdminExamScreen() {
               </span>
               <span className="text-curio-muted">
                 {" "}
-                · {coverage.commonTopicsCount} common {coverage.commonTopicsCount === 1 ? "topic" : "topics"}
+                · {coverage.examTopicsCount} exam {coverage.examTopicsCount === 1 ? "topic" : "topics"}
+                {coverage.addedCount ? ` · ${coverage.addedCount} added` : ""}
+                {coverage.removedCount ? ` · ${coverage.removedCount} removed` : ""}
                 {coverage.custom && coverage.updatedBy ? ` · weeks set by ${coverage.updatedBy}` : ""}
               </span>
             </p>

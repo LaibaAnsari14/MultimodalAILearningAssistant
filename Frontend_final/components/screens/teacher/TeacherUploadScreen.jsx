@@ -31,7 +31,6 @@ function weekFromName(name) {
 
 function kindFor(file) {
   if (file.type.startsWith("audio/")) return "audio";
-  if (file.type.startsWith("video/")) return "video";
   if (file.type.startsWith("image/")) return "images";
   return "document";
 }

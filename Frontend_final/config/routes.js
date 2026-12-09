@@ -54,7 +54,8 @@ export const ROUTES = {
   lesson: (courseId, lessonId) => `/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}`,
   courseTutor: (courseId) => `/tutor?course=${encodeURIComponent(courseId)}`,
   courseTool: (tool, courseId) => `/practice/${tool}?course=${encodeURIComponent(courseId)}`,
-  material: (id) => `/materials/${encodeURIComponent(id)}`,
+  /** Material viewer; `page` opens a PDF / slides at that page (tutor citations). */
+  material: (id, page) => `/materials/${encodeURIComponent(id)}${page ? `?page=${encodeURIComponent(page)}` : ""}`,
   materialsSearch: (query) => `/materials?q=${encodeURIComponent(query)}`,
   /** Focused revision = a quiz on that topic. */
   revise: (topicId) => `/practice/quiz?topic=${encodeURIComponent(topicId)}`,
@@ -71,7 +72,6 @@ export const ROUTES = {
     upload: (offeredId) => `/teacher/upload${offeredId ? `?course=${encodeURIComponent(offeredId)}` : ""}`,
     materials: (tab) => `/teacher/materials${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`,
     exam: (courseId) => `/teacher/exam${courseId ? `?course=${encodeURIComponent(courseId)}` : ""}`,
-    students: (allocationId) => `/teacher/students${allocationId ? `?allocation=${encodeURIComponent(allocationId)}` : ""}`,
     processing: (materialId) => `/teacher/materials/${encodeURIComponent(materialId)}`,
     review: (materialId) => `/teacher/reviews/${encodeURIComponent(materialId)}`,
     notifications: "/teacher/notifications",

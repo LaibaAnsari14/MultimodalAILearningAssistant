@@ -25,7 +25,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  *   academic_week:     { current, total, term } | null,
  *   continue_learning: { material_id, course_title, module_title, topic, progress_percent } | null,
  *   stats:             { quiz_average_percent | null, study_time_minutes },
- *   recent_materials:  [{ id, title, type: "pdf"|"audio"|"image"|"video"|"text"|"slides",
+ *   recent_materials:  [{ id, title, type: "pdf"|"audio"|"image"|"text"|"slides",
  *                         page_count | null, duration_seconds | null, updated_at (ISO 8601) }],
  *   unread_notifications: number
  * }
@@ -47,7 +47,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  *
  * notifications.list GET (auth) -> [{
  *   id, audience: "teacher"|"suggestion",
- *   kind: "pdf"|"audio"|"image"|"video"|"revise"|"refresh"|"flashcards",
+ *   kind: "pdf"|"audio"|"image"|"revise"|"refresh"|"flashcards",
  *   title, created_at (ISO), read: boolean,
  *   teacher: { name, is_allocated } | null,
  *   course:  { code, name, semester, section } | null,
@@ -61,7 +61,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  *               icon: "brain"|"language"|"code"|"monitor"|"book", last_opened: boolean }] }
  * materials.course  GET -> { id, abbreviation, title, term }
  * materials.list    GET ?scope=teacher|student|mine|bookmarks&q=&offset=&limit=
- *   -> { total, items: [{ id, title, type: "pdf"|"images"|"handwritten"|"audio"|"video"|"text",
+ *   -> { total, items: [{ id, title, type: "pdf"|"images"|"handwritten"|"audio"|"text",
  *        uploader: { name, role: "teacher"|"student"|"me" }, page_count | null,
  *        file_count | null, duration_seconds | null, uploaded_at (ISO), bookmarked }] }
  * materials.bookmark PUT (add) / DELETE (remove) -> {}
@@ -118,7 +118,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  *              last_reviewed_at | null, revisions }] }
  *
  * search.query  GET ?q= -> { groups: [{ id, label, total,
- *                 items: [{ id, title, subtitle, type: "pdf"|"note"|"audio"|"video"|"slides" }] }] }
+ *                 items: [{ id, title, subtitle, type: "pdf"|"note"|"audio"|"slides" }] }] }
  * search.recent GET -> [{ query, searched_at }]   POST { query }   DELETE (clear all)
  */
 /*
@@ -126,6 +126,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  * Teacher endpoints (teachers/me/*) are documented there as well.
  */
 export const ENDPOINTS = {
+  avatar: "/users/me/avatar",
   health: "/",
   studyTime: "/students/me/study-time",
   dashboard: "/students/me/dashboard",
@@ -209,7 +210,8 @@ export const ENDPOINTS = {
     examCoverage: (courseId, exam) =>
       `/teachers/me/exam-coverage?${new URLSearchParams({ ...(courseId ? { course_id: courseId } : {}), ...(exam ? { exam } : {}) })}`,
     examWeeks: "/teachers/me/exam-weeks",
-    students: (allocationId) => `/teachers/me/students${allocationId ? `?allocation_id=${encodeURIComponent(allocationId)}` : ""}`,
+    examTopics: "/teachers/me/exam-topics",
+    resetExamTopics: (courseId, exam) => `/teachers/me/exam-topics?${new URLSearchParams({ course_id: courseId, exam })}`,
     uploadRequests: "/teachers/me/upload-requests",
     uploadRequest: (id) => `/teachers/me/upload-requests/${encodeURIComponent(id)}`,
     review: (id) => `/teachers/me/upload-requests/${encodeURIComponent(id)}/review`,

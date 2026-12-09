@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import ROUTES from "@/config/routes";
 import { HIDE_BOTTOM_NAV_ON } from "@/config/navigation";
 import authService from "@/services/authService";
 import profileService from "@/services/profileService";
+import { AVATAR_CHANGED_EVENT } from "@/services/avatarService";
 import useAsyncData from "@/hooks/useAsyncData";
 import { inter } from "@/lib/fonts";
 import BrandMark from "@/components/ui/BrandMark";
@@ -26,7 +27,11 @@ const fetchProfile = () => profileService.getProfile();
 export default function AppShell({ children }) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
-  const { data: profile } = useAsyncData(fetchProfile);
+  const { data: profile, reload: reloadProfile } = useAsyncData(fetchProfile);
+  useEffect(() => {
+    window.addEventListener(AVATAR_CHANGED_EVENT, reloadProfile);
+    return () => window.removeEventListener(AVATAR_CHANGED_EVENT, reloadProfile);
+  }, [reloadProfile]);
   const pathname = usePathname() || "";
   const showBottomNav = !HIDE_BOTTOM_NAV_ON.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
