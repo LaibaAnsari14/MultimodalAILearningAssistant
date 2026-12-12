@@ -42,6 +42,11 @@ export default function ExamSummaryScreen({ summaryId }) {
           <Card className="px-4 py-3.5 lg:px-5 lg:py-4 motion-safe:animate-fadeUp">
             <h2 className="text-[17px] lg:text-[19px] text-curio-ink">Overview</h2>
             <p className="mt-1 text-[13.5px] lg:text-[14.5px] leading-[20px] lg:leading-[22px] text-curio-ink/90">{s.overview}</p>
+            {s.materials.length > 0 && (
+              <p className="mt-2 text-[12px] text-curio-muted">
+                From: <span className="text-curio-ink">{s.materials.join(" · ")}</span>
+              </p>
+            )}
             {s.commonTopics.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {s.commonTopics.map((t) => (

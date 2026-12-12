@@ -168,7 +168,7 @@ export const teacherService = {
 
   /**
    * Change the weeks an exam covers for the whole course (all sections and teachers).
-   * Sending the default weeks (1–8 / 9–16) removes the change.
+   * Sending the default weeks (1–8 / 9–last week) removes the change.
    */
   async setExamWeeks({ courseId, exam, fromWeek, toWeek }) {
     ensureApi();

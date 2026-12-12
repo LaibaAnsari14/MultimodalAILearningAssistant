@@ -272,7 +272,7 @@ def _session_out(s: dict) -> dict:
 
 @router.get("/sessions")
 def sessions(_: CurrentUser = Depends(require_admin), db: Db = Depends(get_db)):
-    rows = db.all("SELECT session_id, session_name, is_active, start_date, end_date FROM sessions ORDER BY start_date DESC")
+    rows = db.all("SELECT session_id, session_name, is_active, start_date, end_date, teaching_end_date, finals_start_date, finals_end_date FROM sessions ORDER BY start_date DESC")
     return {"items": [_session_out(r) for r in rows]}
 
 
@@ -311,7 +311,7 @@ def activate_session(session_id: int, _: CurrentUser = Depends(require_admin), d
 def courses(session_id: int | None = Query(default=None), _: CurrentUser = Depends(require_admin), db: Db = Depends(get_db)):
     """Courses with their offerings (per department/semester) and sections in one session."""
     session = (
-        db.one("SELECT session_id, session_name, is_active, start_date, end_date FROM sessions WHERE session_id = ?", session_id)
+        db.one("SELECT session_id, session_name, is_active, start_date, end_date, teaching_end_date, finals_start_date, finals_end_date FROM sessions WHERE session_id = ?", session_id)
         if session_id else academic.active_session(db)
     )
     sid = session["session_id"] if session else -1

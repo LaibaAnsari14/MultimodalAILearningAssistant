@@ -2,6 +2,13 @@
 
 A student picks a course and, optionally, a lecture (week module) and a topic
 inside it. Retrieval is narrowed to materials linked to that lecture/topic.
+
+Search covers the teachers' uploads only. Student uploads (a classmate's approved
+public upload, or the student's own public or private upload) are searched only
+when the student picks them in the scope picker; nobody else can pick a private one.
+
+Citations name the page (or slide / time range) of the cited chunk; the page comes
+from document_chunks and is also stored in chat_history.citation_page.
 Messages are grouped into conversations ("threads") that the history panel lists.
 
 Language: the question's language is detected first (services/language.py).
@@ -100,6 +107,7 @@ def _ensure_schema(db: Db) -> None:
         db.execute("IF COL_LENGTH('chat_history', 'topic_id') IS NULL ALTER TABLE chat_history ADD topic_id INT NULL")
         db.execute("IF COL_LENGTH('chat_history', 'question_language') IS NULL ALTER TABLE chat_history ADD question_language NVARCHAR(12) NULL")
         db.execute("IF COL_LENGTH('chat_history', 'question_en') IS NULL ALTER TABLE chat_history ADD question_en NVARCHAR(MAX) NULL")
+        db.execute("IF COL_LENGTH('chat_history', 'selected_material_ids') IS NULL ALTER TABLE chat_history ADD selected_material_ids NVARCHAR(400) NULL")
         db.commit()
         _schema_ready = True
     except Exception:  # noqa: BLE001
@@ -119,6 +127,64 @@ def _course_for(db: Db, user: CurrentUser, course_id: str | int | None) -> dict:
         if match:
             return match
     return allocations[0]
+
+
+def _upload_options(db: Db, user_id: int, course_id: int) -> list[dict]:
+    """Student uploads this student may add to the tutor's search (none are searched by default)."""
+    return [
+        {
+            "id": str(r["material_id"]),
+            "title": r["title"],
+            "type": academic.ui_material_type(r["file_type"]),
+            "week_no": r.get("week_no"),
+            "mine": r["uploaded_by"] == user_id,
+            "visibility": r["visibility"],
+            "uploader": "You" if r["uploaded_by"] == user_id else (r.get("uploader_name") or "Classmate"),
+        }
+        for r in academic.student_upload_options(db, user_id, course_id)
+    ]
+
+
+def _id_list(value: str | None) -> list[int]:
+    seen: list[int] = []
+    for part in (value or "").split(","):
+        part = part.strip()
+        if part.isdigit() and int(part) not in seen:
+            seen.append(int(part))
+    return seen
+
+
+def _selected_uploads(db: Db, user_id: int, course_id: int, raw: str) -> list[int]:
+    """Validate the student uploads picked for this question."""
+    wanted = _id_list(raw)
+    if not wanted:
+        return []
+    allowed = {r["material_id"] for r in academic.student_upload_options(db, user_id, course_id)}
+    if any(m not in allowed for m in wanted):
+        raise HTTPException(404, "One of the selected uploads isn't available to you. Private uploads can only be used by their owner.")
+    return wanted
+
+
+def _attach_chunk_rows(db: Db, hits: list[dict]) -> None:
+    """Chunk id and page of every hit from document_chunks (the source of truth: older
+    vector entries of Word documents were stored without pages)."""
+    ids = [h["id"] for h in hits if h.get("id")]
+    if not ids:
+        return
+    marks = ",".join("?" * len(ids))
+    rows = {
+        r["embedding_id"]: r
+        for r in db.all(f"SELECT chunk_id, embedding_id, page_number FROM document_chunks WHERE embedding_id IN ({marks})", *ids)
+    }
+    for h in hits:
+        r = rows.get(h.get("id"))
+        if not r:
+            continue
+        h["chunk_id"] = r["chunk_id"]
+        if r["page_number"]:
+            meta = h["metadata"]
+            meta["start_page"] = r["page_number"]
+            meta["end_page"] = max(int(meta.get("end_page") or 0), r["page_number"])
 
 
 def _lectures(topics: list[dict]) -> list[dict]:
@@ -401,6 +467,7 @@ def tutor_courses(user: CurrentUser = Depends(require_student), db: Db = Depends
             "title": a["course_name"],
             "abbreviation": academic.abbreviation(a["course_name"]),
             "lectures": _lectures(academic.course_topics(db, a["course_id"], a["session_id"])),
+            "student_materials": _upload_options(db, user.id, a["course_id"]),
         })
     return {"courses": courses}
 
@@ -420,7 +487,7 @@ def conversation(
         return {
             "course": {"id": str(course["course_id"]), "title": course["course_name"]},
             "thread_id": None,
-            "scope": _scope_payload(db, None),
+            "scope": {**_scope_payload(db, None), "material_ids": []},
             "messages": [],
         }
 
@@ -436,7 +503,10 @@ def conversation(
     return {
         "course": {"id": str(course["course_id"]), "title": course["course_name"]},
         "thread_id": thread_id,
-        "scope": _scope_payload(db, rows[-1].get("topic_id")),
+        "scope": {
+            **_scope_payload(db, rows[-1].get("topic_id")),
+            "material_ids": [str(i) for i in _id_list(rows[-1].get("selected_material_ids"))],
+        },
         "messages": [m for r in rows for m in _message_pair(r)],
     }
 
@@ -506,6 +576,7 @@ async def send(
     thread_id: str = Form(""),
     lecture_id: str = Form(""),
     topic_id: str = Form(""),
+    material_ids: str = Form(""),  # comma-separated student uploads to include in the search
     files: list[UploadFile] = File(default=[]),
     user: CurrentUser = Depends(require_student),
     db: Db = Depends(get_db),
@@ -514,6 +585,7 @@ async def send(
     course = _course_for(db, user, course_id)
     thread_id = _check_thread_id(thread_id) or uuid.uuid4().hex
     scope = _resolve_scope(db, course, lecture_id, topic_id)
+    selected_uploads = _selected_uploads(db, user.id, course["course_id"], material_ids)
     question = text.strip()
 
     # Attachments:
@@ -571,10 +643,10 @@ async def send(
     lang = language.detect(question) if question else language.ENGLISH
     question_en = language.to_english(question, lang) if lang != language.ENGLISH else question
 
-    # Retrieval over the course materials the student can see, narrowed to the
-    # chosen lecture/topic: materials linked to it, plus ones not linked to any
-    # lecture (e.g. personal notes), which may cover it too.
-    material_ids = academic.visible_material_ids(db, user.id, course["course_id"])
+    # Retrieval over the teachers' materials of the course, narrowed to the chosen
+    # lecture/topic: materials linked to it, plus ones not linked to any lecture.
+    # Student uploads are added only when the student picked them.
+    material_ids = academic.visible_material_ids(db, user.id, course["course_id"], teacher_only=True)
     if material_ids and scope["topic_ids"]:
         marks = ",".join("?" * len(scope["topic_ids"]))
         linked = {
@@ -584,6 +656,7 @@ async def send(
         scoped = [m for m in material_ids if m in linked]
         if scoped:
             material_ids = scoped
+    material_ids += [m for m in selected_uploads if m not in material_ids]
 
     focus_parts = []
     if scope["lecture"]:
@@ -601,6 +674,7 @@ async def send(
         if hits:  # drop excerpts far weaker than the best match; they only add noise
             best = min(h["distance"] for h in hits)
             hits = [h for h in hits if h["distance"] <= best + RELATIVE_DISTANCE_CUTOFF]
+        _attach_chunk_rows(db, hits)
 
     question_text = (
         (f"STUDENT QUESTION: {question_en}\n" if question else "STUDENT QUESTION: Explain the attached image.\n")
@@ -615,19 +689,19 @@ async def send(
         blocks, top = _urdu_blocks(relevance, data, sources, focus or course["course_name"], db, lang, question_en, hits)
 
     material_id = top["metadata"]["material_id"] if top else None
-    page = top["metadata"].get("start_page") if top else None
-    chunk_id = db.scalar(
+    page = int(top["metadata"].get("start_page") or 0) if top else None
+    chunk_id = (top.get("chunk_id") or db.scalar(
         "SELECT chunk_id FROM document_chunks WHERE material_id = ? AND chunk_index = ?",
         material_id, top["metadata"].get("chunk_index"),
-    ) if top else None
+    )) if top else None
     chat_id = db.insert(
         "INSERT INTO chat_history (user_id, material_id, source_chunk_id, citation_page, user_message, ai_response, course_id, "
-        "attachment_url, attachment_name, attachment_kind, thread_id, topic_id, question_language, question_en) "
-        "OUTPUT INSERTED.chat_id VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "attachment_url, attachment_name, attachment_kind, thread_id, topic_id, question_language, question_en, selected_material_ids) "
+        "OUTPUT INSERTED.chat_id VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         user.id, material_id, chunk_id, page or None, question or "[attachment]", json.dumps(blocks, ensure_ascii=False),
         course["course_id"], attachment["url"] if attachment else None, attachment["name"] if attachment else None,
         attachment["kind"] if attachment else None, thread_id, scope["stored_id"], lang,
-        question_en if lang != language.ENGLISH else None,
+        question_en if lang != language.ENGLISH else None, ",".join(map(str, selected_uploads)) or None,
     )
     db.execute(
         "INSERT INTO study_activity (user_id, course_id, material_id, activity, seconds) VALUES (?, ?, ?, 'tutor', 60)",

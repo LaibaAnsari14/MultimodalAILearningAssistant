@@ -1,11 +1,12 @@
 /**
- * Exam Preparation Service — student exam prep (default mid-term weeks 1-8, final weeks 9-16;
+ * Exam Preparation Service — student exam prep (default mid-term weeks 1-8, final weeks 9 to the last teaching week;
  * the course's teachers can change them),
  * plus the shared "coverage" model used by the student, teacher and admin exam screens.
  *
  * Coverage = which topics of the exam weeks every teacher of a course has marked
  * as taught ("common topics"), plus topics teachers included (from any week) and
- * minus those they excluded = the exam topics. Exam summaries and quizzes use only those.
+ * minus those they excluded = the exam topics. The student ticks the week materials to revise
+ * from; exam summaries, quizzes and flashcards are generated from all the ticked materials.
  */
 
 import { ENDPOINTS, USE_MOCK_API } from "@/config/api";
@@ -109,6 +110,8 @@ const toMaterial = (m) => ({
   weekNo: m.week_no,
   coverage: m.coverage, // common | partial | none
   fromMySection: m.from_my_section,
+  processingStatus: m.processing_status ?? "indexed",
+  visibility: m.visibility,
 });
 
 export const examService = {
@@ -125,6 +128,9 @@ export const examService = {
       coverage: toCoverage(raw),
       myLectures: raw.my_lectures.map(toMaterial),
       commonMaterials: raw.common_materials.map(toMaterial),
+      // Student uploads of the exam weeks: only used when the student ticks them.
+      studentUploads: (raw.student_uploads ?? []).map(toMaterial),
+      decks: (raw.decks ?? []).map((d) => ({ id: d.id, cards: d.cards, createdAt: d.created_at })),
       summaries: raw.summaries.map((s) => ({ id: s.id, createdAt: s.created_at })),
       quizzes: raw.quizzes.map((q) => ({
         id: q.id,
@@ -137,10 +143,23 @@ export const examService = {
     };
   },
 
-  /** @returns {Promise<{id: string}>} */
-  async createSummary(courseId, exam) {
+  /**
+   * @param {string[]} [materialIds] - ticked week materials; empty = the exam topics of every teacher's lectures
+   * @returns {Promise<{id: string}>}
+   */
+  async createSummary(courseId, exam, materialIds = []) {
     ensureApi();
-    return ApiService.post(ENDPOINTS.examPrep.summaries, { course_id: courseId, exam });
+    return ApiService.post(ENDPOINTS.examPrep.summaries, { course_id: courseId, exam, material_ids: materialIds });
+  },
+
+  /**
+   * Flashcard deck from the ticked week materials (studied on the normal flashcard screen).
+   * @param {{courseId: string, exam: "mids"|"finals", materialIds: string[], count?: number}} input
+   * @returns {Promise<{id: string}>}
+   */
+  async createFlashcards({ courseId, exam, materialIds = [], count = 15 }) {
+    ensureApi();
+    return ApiService.post(ENDPOINTS.examPrep.flashcards, { course_id: courseId, exam, material_ids: materialIds, count });
   },
 
   async getSummary(id) {
@@ -161,18 +180,21 @@ export const examService = {
       examTips: s.exam_tips ?? [],
       likelyQuestions: s.likely_questions ?? [],
       commonTopics: s.common_topics ?? [],
+      materials: s.materials ?? [],
     };
   },
 
   /**
-   * @param {{courseId: string, exam: "mids"|"finals", count: number, difficulty: "easy"|"challenging", questionType: "mcq"|"true_false"}} input
+   * @param {{courseId: string, exam: "mids"|"finals", count: number, difficulty: "easy"|"challenging",
+   *          questionType: "mcq"|"true_false", materialIds?: string[]}} input
    * @returns {Promise<{id: string}>} quiz id — played on the normal quiz screens
    */
-  async createQuiz({ courseId, exam, count, difficulty, questionType }) {
+  async createQuiz({ courseId, exam, count, difficulty, questionType, materialIds = [] }) {
     ensureApi();
     return ApiService.post(ENDPOINTS.examPrep.quizzes, {
       course_id: courseId,
       exam,
+      material_ids: materialIds,
       count,
       difficulty,
       question_type: questionType,

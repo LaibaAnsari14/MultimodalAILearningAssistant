@@ -99,6 +99,27 @@ def _docling_to_html(src: Path, dst: Path) -> None:
     dst.write_text(body, encoding="utf-8")
 
 
+def ensure_pdf(src: str | Path) -> Path | None:
+    """The Office -> PDF preview only (no HTML fallback), or None if Office can't convert it.
+    Used while processing an upload to find page numbers; safe to call under the
+    ingestion pipeline lock (never touches Docling)."""
+    src = Path(src)
+    if not needs_preview(src) or not src.exists():
+        return None
+    pdf = _pdf_target(src)
+    with _lock:
+        if pdf.exists() and pdf.stat().st_size > 0:
+            return pdf
+        try:
+            _office_to_pdf(src.resolve(), pdf.resolve())
+            if pdf.exists() and pdf.stat().st_size > 0:
+                return pdf
+        except Exception:  # noqa: BLE001 - Office missing, file locked, COM error ...
+            log.warning("Office conversion failed for %s", src.name, exc_info=True)
+        pdf.unlink(missing_ok=True)
+        return None
+
+
 def ensure_preview(src: str | Path) -> Path | None:
     """Return a browser-viewable preview (PDF or HTML) for an Office file, creating it if needed.
     Returns None for files that don't need one or if every converter failed."""

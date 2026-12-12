@@ -3,7 +3,8 @@ Exam preparation: which weeks an exam covers, and which topics every teacher of
 a course has taught ("common topics").
 
 Exam windows
-  * Defaults: mid-term exam ("mids") weeks 1-8, final exam ("finals") weeks 9-16.
+  * Defaults: mid-term exam ("mids") weeks 1-8, final exam ("finals") week 9 to
+    the last teaching week (Fall 2026: weeks 9-17; finals are held 26-31 Dec).
   * Any teacher of the course can change the weeks of either exam for the
     semester (table exam_settings, one row per course + session + exam). The
     exam is common to every section, so the change applies to all teachers
@@ -32,12 +33,19 @@ Exam summaries, quizzes and shared materials use only the exam topics.
 from ..db import Db
 from . import academic
 
-DEFAULT_WEEKS = {"mids": (1, 8), "finals": (9, 16)}
+MIDS_LAST_WEEK = 8
 EXAM_LABELS = {"mids": "Mid-term exam", "finals": "Final exam"}
 MAX_WEEK = 20
 
 
 # ----------------------------------------------------------------- exam window
+
+
+def default_weeks(session: dict | None) -> dict[str, tuple[int, int]]:
+    """Mid-term weeks 1-8; final weeks 9 to the semester's last teaching week."""
+    week = academic.academic_week(session)
+    total = max(MIDS_LAST_WEEK + 1, week["total"] if week else 16)
+    return {"mids": (1, MIDS_LAST_WEEK), "finals": (MIDS_LAST_WEEK + 1, total)}
 
 
 def max_week(session: dict | None) -> int:
@@ -66,10 +74,11 @@ def exam_window(session: dict | None, exam: str | None = None, db: Db | None = N
     """{exam, label, default_exam, from_week, to_week, custom, updated_by, current_week, total_weeks, max_week}.
 
     With db + course_id, the weeks a teacher saved for that course are used;
-    otherwise the defaults (1-8 / 9-16)."""
+    otherwise the defaults (1-8 / 9-last teaching week)."""
     week = academic.academic_week(session) or {"current": 1, "total": 16}
+    defaults = default_weeks(session)
     saved = saved_weeks(db, course_id, session["session_id"]) if db is not None and course_id and session else {}
-    weeks = {e: (saved[e]["from_week"], saved[e]["to_week"]) if e in saved else DEFAULT_WEEKS[e] for e in EXAM_LABELS}
+    weeks = {e: (saved[e]["from_week"], saved[e]["to_week"]) if e in saved else defaults[e] for e in EXAM_LABELS}
     default = "mids" if week["current"] <= weeks["mids"][1] else "finals"
     exam = exam if exam in EXAM_LABELS else default
     first, last = weeks[exam]
@@ -77,7 +86,7 @@ def exam_window(session: dict | None, exam: str | None = None, db: Db | None = N
         "exam": exam, "label": EXAM_LABELS[exam], "default_exam": default,
         "from_week": first, "to_week": last,
         "custom": exam in saved, "updated_by": saved[exam]["updated_by"] if exam in saved else None,
-        "default_from_week": DEFAULT_WEEKS[exam][0], "default_to_week": DEFAULT_WEEKS[exam][1],
+        "default_from_week": defaults[exam][0], "default_to_week": defaults[exam][1],
         "current_week": week["current"], "total_weeks": week["total"], "max_week": max_week(session),
     }
 
@@ -85,7 +94,7 @@ def exam_window(session: dict | None, exam: str | None = None, db: Db | None = N
 def set_weeks(db: Db, course_id: int, session_id: int, exam: str, from_week: int, to_week: int, user_id: int) -> None:
     """Save the weeks of one exam for the course (all sections). Defaults -> row removed."""
     db.execute("DELETE FROM exam_settings WHERE course_id = ? AND session_id = ? AND exam_type = ?", course_id, session_id, exam)
-    if (from_week, to_week) != DEFAULT_WEEKS[exam]:
+    if (from_week, to_week) != default_weeks(academic.get_session(db, session_id))[exam]:
         db.execute(
             "INSERT INTO exam_settings (course_id, session_id, exam_type, from_week, to_week, updated_by) VALUES (?, ?, ?, ?, ?, ?)",
             course_id, session_id, exam, from_week, to_week, user_id,
@@ -319,7 +328,7 @@ def exam_chunks(db: Db, material_ids: list[int], cov: dict) -> list[dict]:
     full = cov["full_lecture_ids"] or [0]
     return db.all(
         f"""
-        SELECT dc.chunk_text AS text, dc.page_number AS page, dc.section_heading AS heading, dc.material_id
+        SELECT dc.chunk_id, dc.topic_id, dc.chunk_text AS text, dc.page_number AS page, dc.section_heading AS heading, dc.material_id
         FROM document_chunks dc JOIN materials m ON m.material_id = dc.material_id
         WHERE dc.material_id IN ({ids})
           AND (dc.topic_id IN ({','.join('?' * len(units))})
@@ -339,7 +348,7 @@ def student_can_see_exam_material(db: Db, student_id: int, material_id: int) -> 
     if not any(a["course_id"] == course["course_id"] and a["session_id"] == course["session_id"]
                for a in academic.student_allocations(db, student_id)):
         return False
-    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", course["session_id"])
+    session = academic.get_session(db, course["session_id"])
     for exam in EXAM_LABELS:
         cov = coverage(db, course["course_id"], course["session_id"], exam_window(session, exam, db, course["course_id"]))
         if material_id in exam_material_ids(db, course["course_id"], course["session_id"], cov):

@@ -631,8 +631,14 @@ All migrations only **add** tables and columns, and are safe to run more than on
 | `002_tutor_threads.sql` | `chat_history.thread_id` and `topic_id` (conversations, lecture/topic scope) |
 | `003_exam_prep_admin.sql` | `exam_summaries` table, `quizzes.exam_type`, `chat_history.question_language` and `question_en`, the first admin account |
 | `004_exam_weeks.sql` | `exam_settings` table: exam weeks changed by a course's teachers |
+| `005_exam_topics.sql` | `exam_topic_overrides` table: topics teachers include in / exclude from an exam |
+| `006_weeks_scope_citations.sql` | Semester calendar on `sessions` (Fall 2026: classes 31 Aug – 25 Dec = 17 weeks, finals 26 – 31 Dec), `materials.week_no` (week picked on upload), `chat_history.selected_material_ids` (student uploads picked for the tutor) |
 
-**002, 003 and 004 are applied automatically** when the backend starts (`Backend/app/services/schema.py`). Running them by hand in SQL Server Management Studio is optional. 001 must be run once by hand.
+**002 – 006 are applied automatically** when the backend starts (`Backend/app/services/schema.py`). Running them by hand in SQL Server Management Studio is optional. 001 must be run once by hand.
+
+After updating an existing database, run `python backfill.py` once in `Backend/`: it fills page numbers for Word-document chunks
+(found in the material's PDF preview), the page of past tutor citations, flashcards' `chunk_id` / `topic_id`, and upload weeks
+from titles. It only fills values that are still empty, so running it again is harmless.
 
 ---
 
@@ -663,7 +669,8 @@ All migrations only **add** tables and columns, and are safe to run more than on
 | `app/services/media.py` | Audio and image processing: Whisper speech-to-text, vision-model image descriptions |
 | `app/services/preview.py` | Word/PowerPoint previews |
 | `app/services/removal.py` | Deleting a material everywhere it is used |
-| `app/services/schema.py` | Automatic migrations 002/003 and the first admin account |
+| `app/services/schema.py` | Automatic migrations 002–006 and the first admin account |
+| `app/services/pages.py` | Page numbers for Word uploads (text located in the PDF preview) |
 | `app/services/notify.py` | Creating notifications |
 | `vector_db.py` | ChromaDB and the MiniLM embedding model |
 
@@ -761,7 +768,7 @@ The first recording after starting the backend also loads Whisper (a few seconds
 
 ## 17. How to run everything
 
-1. **Database (once):** run `Backend/db/migrations/001_app_features.sql` in SQL Server Management Studio. Migrations 002–004 run automatically when the backend starts.
+1. **Database (once):** run `Backend/db/migrations/001_app_features.sql` in SQL Server Management Studio. Migrations 002–006 run automatically when the backend starts.
 2. **Start Ollama** (it usually runs on its own in the background). To check, run `ollama list`; it should show `qwen2.5:7b`.
    - The first time only, download the models: `ollama pull qwen2.5:7b` and `ollama pull gemma3:4b` (vision)
    - Install the speech-to-text library once: `venv312\Scripts\python -m pip install faster-whisper`. The Whisper model itself (~460 MB) downloads automatically the first time a recording is processed.

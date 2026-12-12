@@ -8,6 +8,9 @@ Visibility rules
   * Student uploads belong to the student's allocation and are visible to
     classmates only once `public` (approved by the teacher).
   * Everyone always sees their own uploads.
+  * AI search (tutor, topic quizzes, exam prep) uses teacher uploads only by
+    default. A student upload is searched only when the student picks it, and a
+    private upload can only ever be picked by the student who uploaded it.
 """
 
 from datetime import date, datetime, timedelta
@@ -56,22 +59,61 @@ def course_icon(name: str) -> str:
 # ----------------------------------------------------------------- sessions
 
 
+SESSION_COLUMNS = "session_id, session_name, start_date, end_date, teaching_end_date, finals_start_date, finals_end_date"
+DEFAULT_TEACHING_WEEKS = 16
+
+
 def active_session(db: Db) -> dict | None:
-    return db.one(
-        "SELECT TOP 1 session_id, session_name, start_date, end_date FROM sessions "
-        "WHERE is_active = 1 ORDER BY start_date DESC"
-    )
+    return db.one(f"SELECT TOP 1 {SESSION_COLUMNS} FROM sessions WHERE is_active = 1 ORDER BY start_date DESC")
+
+
+def get_session(db: Db, session_id: int) -> dict | None:
+    return db.one(f"SELECT {SESSION_COLUMNS} FROM sessions WHERE session_id = ?", session_id)
+
+
+def _day(value) -> date | None:
+    return date.fromisoformat(str(value)[:10]) if value else None
+
+
+def semester_calendar(session: dict | None) -> dict | None:
+    """Teaching weeks of a session plus its final-exam period.
+
+    Classes run from start_date to teaching_end_date (Fall 2026: 31 Aug - 25 Dec,
+    which is 17 weeks; week 17 is 21 - 25 Dec), then final exams (26 - 31 Dec).
+    Without a teaching end date the end date (or 16 weeks) is used.
+    Weeks start on the semester's first day; the last week ends on the last day of classes."""
+    if not session or not session.get("start_date"):
+        return None
+    start = _day(session["start_date"])
+    last = _day(session.get("teaching_end_date")) or _day(session.get("end_date")) or start + timedelta(weeks=DEFAULT_TEACHING_WEEKS, days=-1)
+    total = max(1, -(-((last - start).days + 1) // 7))
+    weeks = []
+    for n in range(1, total + 1):
+        first = start + timedelta(weeks=n - 1)
+        end = min(first + timedelta(days=6), last)
+        weeks.append({
+            "week_no": n, "start": first.isoformat(), "end": end.isoformat(),
+            "label": f"Week {n} ({first.day} {first:%b} – {end.day} {end:%b})",
+        })
+    finals_start = _day(session.get("finals_start_date"))
+    finals_end = _day(session.get("finals_end_date"))
+    return {
+        "start": start.isoformat(), "teaching_end": last.isoformat(), "total": total, "weeks": weeks,
+        "finals": {"start": finals_start.isoformat(), "end": (finals_end or finals_start).isoformat()} if finals_start else None,
+    }
 
 
 def academic_week(session: dict | None, today: date | None = None) -> dict | None:
-    if not session or not session.get("start_date"):
+    cal = semester_calendar(session)
+    if not cal:
         return None
     today = today or date.today()
-    start = date.fromisoformat(session["start_date"][:10])
-    end = date.fromisoformat(session["end_date"][:10]) if session.get("end_date") else start + timedelta(weeks=16)
-    total = max(1, -(-((end - start).days + 1) // 7))
-    current = min(total, max(1, (today - start).days // 7 + 1))
-    return {"current": current, "total": total, "term": term_label(session["start_date"], session["session_name"])}
+    start = _day(cal["start"])
+    current = min(cal["total"], max(1, (today - start).days // 7 + 1))
+    finals = cal["finals"]
+    in_finals = bool(finals) and _day(finals["start"]) <= today <= _day(finals["end"])
+    return {"current": current, "total": cal["total"], "term": term_label(session["start_date"], session["session_name"]),
+            "in_finals": in_finals}
 
 
 def week_start_date(session: dict | None, week_no: int) -> date | None:
@@ -144,7 +186,7 @@ MATERIAL_SELECT = """
     SELECT m.material_id, m.title, m.file_type, m.visibility, m.processing_status, m.processing_stage,
            m.progress_percent, m.total_pages, m.file_count, m.duration_seconds, m.word_count,
            m.file_size_bytes, m.original_filename, m.upload_date, m.uploaded_by, m.allocation_id,
-           m.offered_id, m.topic_id, m.error_message, m.review_feedback,
+           m.offered_id, m.topic_id, m.week_no, m.error_message, m.review_feedback,
            u.role AS uploader_role, COALESCE(s.sname, t.tname, u.email) AS uploader_name
     FROM materials m
     LEFT JOIN users u    ON u.user_id = m.uploaded_by
@@ -207,18 +249,46 @@ def can_access_material(db: Db, user, material_id: int) -> bool:
     return user.role == "admin"
 
 
-def visible_material_ids(db: Db, student_id: int, course_id: int | None = None, indexed_only: bool = True) -> list[int]:
+TEACHER_UPLOAD_SQL = "EXISTS (SELECT 1 FROM users tu WHERE tu.user_id = m.uploaded_by AND tu.role = 'teacher')"
+STUDENT_UPLOAD_SQL = "EXISTS (SELECT 1 FROM users su WHERE su.user_id = m.uploaded_by AND su.role = 'student')"
+
+
+def visible_material_ids(
+    db: Db, student_id: int, course_id: int | None = None, indexed_only: bool = True, teacher_only: bool = False
+) -> list[int]:
+    """Materials a student can see. teacher_only keeps just teacher uploads: student uploads
+    (public or private) are left out of AI search unless the student picks them."""
     ids: list[int] = []
     for a in student_allocations(db, student_id):
         if course_id and a["course_id"] != course_id:
             continue
         rows = db.all(
             f"SELECT m.material_id FROM materials m WHERE {STUDENT_VISIBLE_SQL}"
-            + (" AND m.processing_status = 'indexed'" if indexed_only else ""),
+            + (" AND m.processing_status = 'indexed'" if indexed_only else "")
+            + (f" AND {TEACHER_UPLOAD_SQL}" if teacher_only else ""),
             a["allocation_id"], a["offered_id"], student_id,
         )
         ids += [r["material_id"] for r in rows]
     return ids
+
+
+def student_upload_options(db: Db, student_id: int, course_id: int, weeks: tuple[int, int] | None = None) -> list[dict]:
+    """Student uploads a student may add to AI search for a course: their own uploads
+    (private ones only ever for themselves) and classmates' approved public uploads.
+    weeks=(from, to) keeps only uploads of those weeks."""
+    out: list[dict] = []
+    for a in student_allocations(db, student_id):
+        if a["course_id"] != course_id:
+            continue
+        week_sql = " AND m.week_no BETWEEN ? AND ?" if weeks else ""
+        rows = db.all(
+            MATERIAL_SELECT
+            + f" WHERE {STUDENT_VISIBLE_SQL} AND {STUDENT_UPLOAD_SQL} AND m.processing_status = 'indexed'{week_sql}"
+            " ORDER BY m.week_no, m.upload_date DESC",
+            a["allocation_id"], a["offered_id"], student_id, *(weeks or ()),
+        )
+        out += rows
+    return out
 
 
 def ui_material_type(file_type: str) -> str:
@@ -246,6 +316,7 @@ def material_item(row: dict, me: int, bookmarked: bool = False) -> dict:
         "bookmarked": bookmarked,
         "visibility": row.get("visibility"),
         "processing_status": row.get("processing_status"),
+        "week_no": row.get("week_no"),
     }
 
 

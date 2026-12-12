@@ -7,6 +7,7 @@ import { LoaderCircle } from "lucide-react";
 import ROUTES from "@/config/routes";
 import { UPLOAD_TYPES, VISIBILITY_OPTIONS } from "@/config/uploadTypes";
 import materialsService from "@/services/materialsService";
+import academicService from "@/services/academicService";
 import useAsyncData from "@/hooks/useAsyncData";
 import useUploadMaterialForm from "@/hooks/useUploadMaterialForm";
 
@@ -16,17 +17,19 @@ import TextField from "@/components/form/TextField";
 import UploadTypePicker from "@/components/upload/UploadTypePicker";
 import FileDropZone from "@/components/upload/FileDropZone";
 import SubjectSelect from "@/components/upload/SubjectSelect";
+import WeekSelect from "@/components/upload/WeekSelect";
 import VisibilityToggle from "@/components/upload/VisibilityToggle";
 import UploadProgress from "@/components/upload/UploadProgress";
 
 const fetchCourses = () => materialsService.getCourses();
+const fetchWeeks = () => academicService.getWeeks();
 
 /** Wait after a successful upload before leaving, so the student sees it finish. */
 const REDIRECT_DELAY_MS = 900;
 
 /**
  * Screen: Add Material (web view)
- * Pick a type, choose file(s) or type text, set subject/title/visibility, upload
+ * Pick a type, choose file(s) or type text, set subject/week/title/visibility, upload
  * with live progress, then land on the course's "My Uploads" tab.
  */
 export default function AddMaterialScreen() {
@@ -34,6 +37,7 @@ export default function AddMaterialScreen() {
   const params = useSearchParams();
   const { data: courseData } = useAsyncData(fetchCourses);
   const courses = courseData?.courses ?? [];
+  const { data: semester } = useAsyncData(fetchWeeks);
 
   const form = useUploadMaterialForm({
     initialCourseId: params.get("course") ?? "",
@@ -47,6 +51,12 @@ export default function AddMaterialScreen() {
   useEffect(() => {
     if (!courseId && courses.length) setCourseId((courses.find((c) => c.lastOpened) ?? courses[0]).id);
   }, [courseId, courses, setCourseId]);
+
+  // Default the week to the current teaching week.
+  const { weekNo, setWeekNo } = form;
+  useEffect(() => {
+    if (!weekNo && semester?.current) setWeekNo(String(semester.current));
+  }, [weekNo, semester, setWeekNo]);
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
@@ -94,6 +104,16 @@ export default function AddMaterialScreen() {
           value={form.courseId}
           onChange={form.setCourseId}
           error={form.errors.courseId}
+          disabled={busy}
+        />
+
+        <WeekSelect
+          id="material-week"
+          weeks={semester?.weeks ?? []}
+          value={form.weekNo}
+          onChange={form.setWeekNo}
+          error={form.errors.weekNo}
+          finals={semester?.finals}
           disabled={busy}
         />
 

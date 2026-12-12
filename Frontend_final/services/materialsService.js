@@ -211,11 +211,11 @@ export const materialsService = {
   /**
    * Upload a new material.
    * @param {{apiType: string, files: File[], text?: string, courseId: string, title: string,
-   *          visibility: "private"|"public"}} input
+   *          visibility: "private"|"public", weekNo: number}} input
    * @param {(fraction: number) => void} [onProgress]
    * @returns {Promise<{id: string}>}
    */
-  async upload({ apiType, files = [], text = "", courseId, title, visibility }, onProgress) {
+  async upload({ apiType, files = [], text = "", courseId, title, visibility, weekNo }, onProgress) {
     if (USE_MOCK_API) {
       for (let p = 0.08; p < 1; p += 0.08) {
         onProgress?.(Math.min(p, 0.98));
@@ -234,6 +234,7 @@ export const materialsService = {
         duration_seconds: null,
         uploaded_at: new Date().toISOString(),
         visibility,
+        week_no: weekNo ?? null,
       };
       writeJSON(MOCK_UPLOADS_KEY, [record, ...readJSON(MOCK_UPLOADS_KEY, [])]);
       return { id };
@@ -245,6 +246,7 @@ export const materialsService = {
     form.append("course_id", courseId);
     form.append("title", title);
     form.append("visibility", visibility);
+    if (weekNo) form.append("week_no", String(weekNo));
     if (text) form.append("text", text);
     const raw = await ApiService.uploadWithProgress(ENDPOINTS.materials.upload, form, onProgress);
     return { id: raw.id ?? raw.document_id ?? "" };

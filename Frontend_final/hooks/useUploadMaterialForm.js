@@ -8,7 +8,7 @@ import { formatFileSize } from "@/lib/format";
 const stripExtension = (name) => name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
 
 /**
- * Add Material form: type, files/text, subject, title, visibility,
+ * Add Material form: type, files/text, subject, week, title, visibility,
  * validation and upload progress.
  *
  * @param {{initialCourseId?: string, onUploaded?: (result: {id: string, courseId: string}) => void}} options
@@ -19,6 +19,7 @@ export default function useUploadMaterialForm({ initialCourseId = "", onUploaded
   const [text, setText] = useState("");
   const [courseId, setCourseId] = useState(initialCourseId);
   const [title, setTitle] = useState("");
+  const [weekNo, setWeekNo] = useState("");
   const [visibility, setVisibility] = useState("private");
   const [errors, setErrors] = useState({});
   const [status, setStatus] = useState("idle"); // idle | uploading | done | error
@@ -61,6 +62,7 @@ export default function useUploadMaterialForm({ initialCourseId = "", onUploaded
       e.files = type.kind === "text" ? "Add some text to upload." : "Choose a file to upload.";
     }
     if (!courseId) e.courseId = "Choose a subject.";
+    if (!weekNo) e.weekNo = "Choose the week this material belongs to.";
     if (!title.trim()) e.title = "Give your material a title.";
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -75,7 +77,7 @@ export default function useUploadMaterialForm({ initialCourseId = "", onUploaded
     setUploadError("");
     try {
       const result = await materialsService.upload(
-        { apiType: type.apiType, files, text, courseId, title: title.trim(), visibility },
+        { apiType: type.apiType, files, text, courseId, title: title.trim(), visibility, weekNo: Number(weekNo) },
         setProgress
       );
       setProgress(1);
@@ -103,6 +105,11 @@ export default function useUploadMaterialForm({ initialCourseId = "", onUploaded
     setCourseId: (v) => {
       setCourseId(v);
       clearError("courseId");
+    },
+    weekNo,
+    setWeekNo: (v) => {
+      setWeekNo(v);
+      clearError("weekNo");
     },
     title,
     setTitle: (v) => {

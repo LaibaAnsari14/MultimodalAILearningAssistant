@@ -101,7 +101,7 @@ export const USE_MOCK_API = process.env.NEXT_PUBLIC_USE_MOCK_API !== "false";
  * tutor.threads      GET ?course_id= -> { threads: [{ id, title, course: { id, title },
  *                       scope: { lecture_id, topic_id, label }, message_count, updated_at }] }
  * tutor.thread       DELETE -> { ok }
- * tutor.send POST multipart: course_id, thread_id, lecture_id, topic_id, text, files[]
+ * tutor.send POST multipart: course_id, thread_id, lecture_id, topic_id, material_ids (student uploads to include), text, files[]
  *                       -> { thread_id, messages: [Message] }  (user echo + reply)
  *   Message = { id, role: "user"|"assistant", text | null,
  *     attachments: [{ id, kind: "image"|"audio"|"file", url, name }],
@@ -174,6 +174,11 @@ export const ENDPOINTS = {
     summaries: "/students/me/exam-prep/summaries",
     summary: (id) => `/students/me/exam-prep/summaries/${encodeURIComponent(id)}`,
     quizzes: "/students/me/exam-prep/quizzes",
+    flashcards: "/students/me/exam-prep/flashcards",
+  },
+  /** Teaching weeks of the active semester (upload week dropdowns). */
+  academic: {
+    weeks: "/academic/weeks",
   },
   flashcards: {
     create: "/students/me/flashcards",

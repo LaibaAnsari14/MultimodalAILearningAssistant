@@ -39,6 +39,8 @@ export default function TutorScreen() {
   const [view, setView] = useState(() => ({ courseId: params.get("course"), threadId: params.get("thread") }));
   const [threadId, setThreadId] = useState(view.threadId);
   const [scope, setScope] = useState({ lectureId: null, topicId: null });
+  // Student uploads picked for the search (none by default).
+  const [materialIds, setMaterialIds] = useState([]);
 
   const fetchCourses = useCallback(() => tutorService.getCourses(), []);
   const courses = useAsyncData(fetchCourses);
@@ -63,7 +65,10 @@ export default function TutorScreen() {
     setMessages(data.messages);
     setThreadId(data.threadId);
     // A past chat restores its lecture/topic; a new chat keeps the current pick.
-    if (data.threadId) setScope({ lectureId: data.scope.lectureId, topicId: data.scope.topicId });
+    if (data.threadId) {
+      setScope({ lectureId: data.scope.lectureId, topicId: data.scope.topicId });
+      setMaterialIds(data.scope.materialIds ?? []);
+    }
     syncUrl(data.course.id, data.threadId);
   }, [data]);
 
@@ -100,6 +105,7 @@ export default function TutorScreen() {
 
   const changeCourse = (id) => {
     setScope({ lectureId: null, topicId: null });
+    setMaterialIds([]);
     navigate({ courseId: id, threadId: null });
   };
 
@@ -139,7 +145,15 @@ export default function TutorScreen() {
     };
     setMessages((m) => [...m, optimistic]);
     try {
-      const result = await tutorService.send({ courseId, threadId, lectureId: scope.lectureId, topicId: scope.topicId, text, files });
+      const result = await tutorService.send({
+        courseId,
+        threadId,
+        lectureId: scope.lectureId,
+        topicId: scope.topicId,
+        materialIds: materialIds.filter((id) => course?.studentMaterials.some((m) => m.id === id)),
+        text,
+        files,
+      });
       setMessages((m) => [...m.filter((x) => x.id !== optimisticId), ...result.messages]);
       if (result.threadId !== threadId) {
         setThreadId(result.threadId);
@@ -190,6 +204,8 @@ export default function TutorScreen() {
             topicId={scope.topicId}
             onCourseChange={changeCourse}
             onScopeChange={setScope}
+            materialIds={materialIds}
+            onMaterialsChange={setMaterialIds}
             disabled={sending || loading}
           />
         )}
@@ -212,7 +228,8 @@ export default function TutorScreen() {
             <p className="mt-1 max-w-[420px] text-[13px] text-curio-muted">
               {focusLabel ? (
                 <>
-                  Answers will focus on <span className="font-semibold text-curio-ink">{focusLabel}</span>. Pick a lecture or topic above to narrow it down.
+                  Answers will focus on <span className="font-semibold text-curio-ink">{focusLabel}</span>. Pick a lecture or topic above to narrow it
+                  down. Only your teachers’ materials are searched unless you add student uploads.
                 </>
               ) : (
                 "Pick a course, lecture or topic above, then ask a question or attach a photo of your notes."

@@ -1,5 +1,5 @@
 """
-Applies the additive database changes the code depends on (migrations 002-005) when the backend starts, so a fresh checkout works without running SQL by
+Applies the additive database changes the code depends on (migrations 002-006) when the backend starts, so a fresh checkout works without running SQL by
 hand. Every step checks first, so it is safe on every start.
 """
 
@@ -63,6 +63,22 @@ STEPS = [
         CONSTRAINT pk_exam_topic_overrides PRIMARY KEY (course_id, session_id, exam_type, topic_id)
     )
     """,
+    # 006 — semester calendar, upload weeks, tutor material selection
+    "IF COL_LENGTH('sessions', 'teaching_end_date') IS NULL ALTER TABLE sessions ADD teaching_end_date DATE NULL",
+    "IF COL_LENGTH('sessions', 'finals_start_date') IS NULL ALTER TABLE sessions ADD finals_start_date DATE NULL",
+    "IF COL_LENGTH('sessions', 'finals_end_date') IS NULL ALTER TABLE sessions ADD finals_end_date DATE NULL",
+    # Fall 2026: classes 31 Aug - 25 Dec (17 weeks), final exams 26 - 31 Dec.
+    """
+    UPDATE sessions SET teaching_end_date = '2026-12-25', finals_start_date = '2026-12-26', finals_end_date = '2026-12-31'
+    WHERE start_date = '2026-08-31' AND teaching_end_date IS NULL
+    """,
+    "IF COL_LENGTH('materials', 'week_no') IS NULL ALTER TABLE materials ADD week_no INT NULL",
+    # Teacher uploads already know their week through the linked week topic.
+    """
+    UPDATE m SET week_no = t.week_no FROM materials m JOIN topics t ON t.topic_id = m.topic_id
+    WHERE m.week_no IS NULL AND t.week_no IS NOT NULL
+    """,
+    "IF COL_LENGTH('chat_history', 'selected_material_ids') IS NULL ALTER TABLE chat_history ADD selected_material_ids NVARCHAR(400) NULL",
 ]
 
 

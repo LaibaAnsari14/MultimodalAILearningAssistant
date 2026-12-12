@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 from ..db import session
-from . import academic, media
+from . import academic, media, pages, preview
 from .notify import notify, notify_students_of_material
 
 log = logging.getLogger("curio.ingestion")
@@ -47,6 +47,9 @@ def _get_converter():
 # ----------------------------------------------------------------- extraction
 
 
+_DATA_IMAGE = re.compile(r"!\[[^\]]*\]\(data:[^)]*\)")
+
+
 def extract_blocks(path: Path, page_offset: int = 0) -> list[dict]:
     """Docling -> [{text, heading, page}] in reading order (OCR for scans/images)."""
     from docling_core.types.doc import DocItemLabel  # type: ignore
@@ -68,8 +71,10 @@ def extract_blocks(path: Path, page_offset: int = 0) -> list[dict]:
                 text = item.export_to_markdown(doc=doc)
             except Exception:  # tables/pictures without text
                 text = None
-        if text and text.strip():
-            blocks.append({"text": text.strip(), "heading": heading, "page": page})
+        # Pictures export as markdown with the image inlined as base64; keep only real text.
+        text = _DATA_IMAGE.sub(" ", text or "").strip()
+        if text and re.search(r"[A-Za-z0-9]", text):
+            blocks.append({"text": text, "heading": heading, "page": page})
     return blocks
 
 
@@ -190,7 +195,7 @@ def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: i
             "OUTPUT INSERTED.topic_id VALUES (?, ?, ?, ?, ?)",
             course["course_id"], course["session_id"], parent_id, week_no, name,
         )
-    db.execute("UPDATE materials SET topic_id = ? WHERE material_id = ?", parent_id, material_id)
+    db.execute("UPDATE materials SET topic_id = ?, week_no = ? WHERE material_id = ?", parent_id, week_no, material_id)
     return topic_by_name
 
 
@@ -295,14 +300,21 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
                 description = media.describe_image(f)
                 if description:
                     blocks.append({"text": description, "heading": "Image description", "page": index + 1})
+        # Word documents come without page numbers: find each block's page in the
+        # PDF export the viewer shows, so citations can name the exact page.
+        if len(files) == 1 and preview.needs_preview(files[0]) and pages.needs_pages(blocks):
+            ranges, page_count = pages.page_ranges([b["text"] for b in blocks], files[0])
+            for b, (start, _end) in zip(blocks, ranges):
+                b["page"] = start
+            log.info("Material %s: located %s blocks on %s pages", material_id, len(blocks), page_count)
 
     words = sum(len(b["text"].split()) for b in blocks)
-    pages = max((b["page"] or 0 for b in blocks), default=0) or (len(files) if files else 1)
+    page_total = max((b["page"] or 0 for b in blocks), default=0) or (len(files) if files else 1)
     if not blocks:
         raise ValueError("No readable text was found in this material.")
 
     # 2) Analysis: chunks + topics ------------------------------------------
-    _stage(material_id, "analyzing", 65, total_pages=None if duration is not None else pages, word_count=words,
+    _stage(material_id, "analyzing", 65, total_pages=None if duration is not None else page_total, word_count=words,
            **({"duration_seconds": duration} if duration is not None else {}))
     chunks = make_chunks(blocks)
     topic_by_name: dict[str, int] = {}
@@ -335,6 +347,12 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
     )
 
     with session() as db:
+        # Re-processing: unlink rows that point at the old chunks before replacing them.
+        old_chunks = "SELECT chunk_id FROM document_chunks WHERE material_id = ?"
+        db.execute(f"UPDATE chat_history SET source_chunk_id = NULL WHERE source_chunk_id IN ({old_chunks})", material_id)
+        db.execute(f"UPDATE flashcards SET chunk_id = NULL WHERE chunk_id IN ({old_chunks})", material_id)
+        db.execute(f"UPDATE question_bank SET chunk_id = NULL WHERE chunk_id IN ({old_chunks})", material_id)
+        db.execute(f"DELETE FROM keypoints WHERE chunk_id IN ({old_chunks})", material_id)
         db.execute("DELETE FROM document_chunks WHERE material_id = ?", material_id)
         for i, chunk in enumerate(chunks):
             topic_id = topic_by_name.get(re.sub(r"\s+", " ", chunk["topic"]).strip(" #:-"))

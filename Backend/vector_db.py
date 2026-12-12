@@ -223,12 +223,28 @@ def search_materials(question, material_ids, top_k=5):
 
     return [
         {
+            "id": results["ids"][0][i],
             "content": results["documents"][0][i],
             "metadata": results["metadatas"][0][i],
             "distance": results["distances"][0][i],
         }
         for i in range(len(results["documents"][0]))
     ]
+
+
+def update_chunk_pages(pages_by_id):
+    """{vector id: (start_page, end_page)} -> stored in the chunks' metadata."""
+    ids = list(pages_by_id)
+    if not ids:
+        return
+    got = collection.get(ids=ids, include=["metadatas"])
+    collection.update(
+        ids=got["ids"],
+        metadatas=[
+            {**(m or {}), "start_page": int(pages_by_id[i][0]), "end_page": int(pages_by_id[i][1])}
+            for i, m in zip(got["ids"], got["metadatas"])
+        ],
+    )
 
 
 def delete_material_chunks(material_id):

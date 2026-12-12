@@ -6,6 +6,7 @@ import { CircleCheck, FileUp, LoaderCircle, Sparkles, X } from "lucide-react";
 
 import ROUTES from "@/config/routes";
 import teacherService from "@/services/teacherService";
+import academicService from "@/services/academicService";
 import useAsyncData from "@/hooks/useAsyncData";
 import { formatFileSize } from "@/lib/format";
 
@@ -16,17 +17,18 @@ import StickyFooter from "@/components/ui/StickyFooter";
 import SelectField from "@/components/form/SelectField";
 import TextField from "@/components/form/TextField";
 import UploadProgress from "@/components/upload/UploadProgress";
+import WeekSelect from "@/components/upload/WeekSelect";
 
 const fetchDashboard = () => teacherService.getDashboard();
+const fetchWeeks = () => academicService.getWeeks();
 const ACCEPT = ".pdf,.ppt,.pptx,.doc,.docx,audio/*,image/*";
-const MAX_WEEKS = 20;
 const ALL_SECTIONS = "all";
 
 /** "AI-WK-1-Lec-1-2" -> "1", "Wk03 Supervised" -> "3", "Week 12" -> "12" (same rule as the backend). */
-function weekFromName(name) {
+function weekFromName(name, maxWeek) {
   const match = /(?:\bweek|\bwk)[\s\-_.]*0*(\d{1,2})(?!\d)/i.exec(name ?? "");
   const week = match ? Number(match[1]) : 0;
-  return week >= 1 && week <= MAX_WEEKS ? String(week) : "";
+  return week >= 1 && week <= maxWeek ? String(week) : "";
 }
 
 function kindFor(file) {
@@ -43,6 +45,7 @@ export default function TeacherUploadScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const { data, loading, error, reload } = useAsyncData(fetchDashboard);
+  const { data: semester } = useAsyncData(fetchWeeks);
 
   const [offeredId, setOfferedId] = useState(params.get("course") ?? "");
   const [section, setSection] = useState(ALL_SECTIONS);
@@ -73,7 +76,7 @@ export default function TeacherUploadScreen() {
     setFormError("");
     if (!title) setTitle(f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " "));
     if (!weekNo) {
-      const guess = weekFromName(title || f.name);
+      const guess = weekFromName(title || f.name, semester?.total ?? 17);
       setWeekNo(guess);
       if (guess) setWeekMissing(false);
     }
@@ -157,16 +160,15 @@ export default function TeacherUploadScreen() {
                 })}
               </div>
             )}
-            <div className="mt-3 grid grid-cols-[110px_1fr] gap-3">
-              <SelectField
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-[250px_1fr] gap-3">
+              <WeekSelect
                 id="upload-week"
-                label="Week"
-                options={Array.from({ length: MAX_WEEKS }, (_, i) => ({ value: String(i + 1), label: `Week ${i + 1}` }))}
-                placeholder="—"
+                weeks={semester?.weeks ?? []}
                 value={weekNo}
                 onChange={(v) => (setWeekNo(v), setWeekMissing(false), setFormError(""))}
                 disabled={busy}
                 error={weekMissing ? "Required" : ""}
+                finals={semester?.finals}
               />
               <div className="-mt-0.5">
                 <TextField id="upload-title" label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Wk03 Supervised Learning" disabled={busy} />

@@ -72,16 +72,45 @@ def create_material(
     offered_id: int | None,
     visibility: str,
     original_filename: str | None,
+    week_no: int | None = None,
 ) -> int:
     return db.insert(
         """
         INSERT INTO materials (allocation_id, offered_id, uploaded_by, title, file_type, file_url, visibility,
-                               processing_status, processing_stage, progress_percent, original_filename)
+                               processing_status, processing_stage, progress_percent, original_filename, week_no)
         OUTPUT INSERTED.material_id
-        VALUES (?, ?, ?, ?, ?, '[]', ?, 'pending', 'uploaded', 10, ?)
+        VALUES (?, ?, ?, ?, ?, '[]', ?, 'pending', 'uploaded', 10, ?, ?)
         """,
-        allocation_id, offered_id, uploaded_by, title[:200], file_type, visibility, original_filename,
+        allocation_id, offered_id, uploaded_by, title[:200], file_type, visibility, original_filename, week_no,
     )
+
+
+def check_week(db: Db, session_id: int | None, week_no: int | None, required: bool = True) -> int | None:
+    """Validate an upload's week against the semester's teaching weeks."""
+    if week_no is None:
+        if required:
+            raise HTTPException(422, "Choose the week this material belongs to.")
+        return None
+    cal = academic.semester_calendar(academic.get_session(db, session_id) if session_id else academic.active_session(db))
+    total = cal["total"] if cal else 16
+    if not 1 <= week_no <= total:
+        raise HTTPException(422, f"Choose a week between 1 and {total}.")
+    return week_no
+
+
+# ----------------------------------------------------------------- semester weeks
+
+
+@router.get("/academic/weeks")
+def semester_weeks(user: CurrentUser = Depends(current_user), db: Db = Depends(get_db)):
+    """Teaching weeks of the active semester for the upload week dropdowns.
+    Fall 2026: classes 31 Aug - 25 Dec (17 weeks), final exams 26 - 31 Dec."""
+    session = academic.active_session(db)
+    cal = academic.semester_calendar(session)
+    if not cal:
+        return {"total": 16, "current": None, "weeks": [{"week_no": n, "label": f"Week {n}"} for n in range(1, 17)], "finals": None}
+    week = academic.academic_week(session)
+    return {**cal, "current": week["current"], "in_finals": week["in_finals"], "term": week["term"]}
 
 
 # ----------------------------------------------------------------- student lists
@@ -200,6 +229,7 @@ async def student_upload(
     course_id: int = Form(...),
     title: str = Form(..., min_length=1, max_length=200),
     visibility: str = Form("private", pattern="^(private|public)$"),
+    week_no: int | None = Form(default=None),
     text: str = Form(""),
     file: list[UploadFile] = File(default=[]),
     user: CurrentUser = Depends(require_student),
@@ -214,6 +244,7 @@ async def student_upload(
         raise HTTPException(422, "Choose a file to upload.")
 
     a = academic.student_allocation_for_course(db, user.id, course_id)
+    week_no = check_week(db, a["session_id"], week_no)
     trusted = visibility == "public" and db.scalar(
         "SELECT COUNT(*) FROM upload_trust WHERE teacher_id = ? AND student_id = ?", a["teacher_id"], user.id
     )
@@ -222,7 +253,7 @@ async def student_upload(
     material_id = create_material(
         db, title=title.strip(), file_type=_file_type_for(kind, file[0].filename if file else "notes.md"),
         uploaded_by=user.id, allocation_id=a["allocation_id"], offered_id=a["offered_id"],
-        visibility=final_visibility, original_filename=file[0].filename if file else f"{title}.md",
+        visibility=final_visibility, original_filename=file[0].filename if file else f"{title}.md", week_no=week_no,
     )
     if kind == "text":
         folder = settings.upload_dir / "materials" / str(material_id)

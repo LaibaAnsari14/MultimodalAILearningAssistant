@@ -37,7 +37,10 @@ def _chunks(db: Db, material_ids: list[int], topic_id: int | None = None) -> lis
     if not material_ids:
         return []
     ids = ",".join(str(int(i)) for i in material_ids)
-    sql = f"SELECT chunk_text AS text, page_number AS page, section_heading AS heading, material_id FROM document_chunks WHERE material_id IN ({ids})"
+    sql = (
+        "SELECT chunk_id, topic_id, chunk_text AS text, page_number AS page, section_heading AS heading, material_id "
+        f"FROM document_chunks WHERE material_id IN ({ids})"
+    )
     params: list = []
     if topic_id:
         topic = db.one("SELECT topic_name FROM topics WHERE topic_id = ?", topic_id)
@@ -265,7 +268,8 @@ def create_quiz(body: QuizIn, user: CurrentUser = Depends(require_student), db: 
         t = db.one("SELECT course_id FROM topics WHERE topic_id = ?", topic_id)
         if not t:
             raise HTTPException(404, "Topic not found.")
-        material_ids = academic.visible_material_ids(db, user.id, t["course_id"])
+        # Topic quizzes use the teachers' materials only (student uploads must be picked explicitly).
+        material_ids = academic.visible_material_ids(db, user.id, t["course_id"], teacher_only=True)
         material, course = None, db.one("SELECT course_id, course_code, course_name FROM courses WHERE course_id = ?", t["course_id"])
     else:
         raise HTTPException(422, "Choose a material or topic.")
@@ -520,18 +524,59 @@ CATEGORY_HINTS = {
 }
 
 
-@router.post("/flashcards")
-def create_flashcards(body: FlashcardsIn, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    m = _student_material(db, user, int(body.material_id))
-    course = academic.material_course(db, m["material_id"])
-    if not course or not course["course_id"]:
-        raise HTTPException(422, "This material isn't linked to a course.")
-    categories = [c for c in body.categories if c in CATEGORY_HINTS] or ["concepts"]
-    chunks = _chunks(db, [m["material_id"]])
+_WORD = re.compile(r"[a-z0-9]{4,}")
+
+
+def _tokens(text: str) -> set[str]:
+    return set(_WORD.findall((text or "").lower()))
+
+
+def match_chunk(card: dict, chunks: list[dict], chunk_tokens: list[set[str]] | None = None) -> dict | None:
+    """The chunk a generated card was written from: most shared words with the card's
+    front/back/explanation, preferring the page the model named."""
+    if not chunks:
+        return None
+    chunk_tokens = chunk_tokens or [_tokens(f"{c.get('heading') or ''} {c['text']}") for c in chunks]
+    words = _tokens(f"{card.get('front', '')} {card.get('back', '')} {card.get('explanation', '')}")
+    best, best_score = None, 0
+    for c, toks in zip(chunks, chunk_tokens):
+        score = len(words & toks) + (2 if card.get("page") and c.get("page") == card["page"] else 0)
+        if score > best_score:
+            best, best_score = c, score
+    if best is None and card.get("page"):
+        best = next((c for c in chunks if c.get("page") == card["page"]), None)
+    return best or chunks[0]
+
+
+def material_topics(db: Db, material_ids: list[int]) -> dict[int, int | None]:
+    """{material_id: topic} — the material's week topic (teacher uploads), or the week
+    topic of the week a student picked when uploading."""
+    if not material_ids:
+        return {}
+    ids = ",".join(str(int(i)) for i in set(material_ids))
+    rows = db.all(
+        f"""
+        SELECT m.material_id, COALESCE(m.topic_id, (
+                   SELECT TOP 1 t.topic_id FROM topics t
+                   WHERE t.parent_topic_id IS NULL AND t.week_no = m.week_no
+                     AND t.course_id = oc.course_id AND t.session_id = oc.session_id
+                   ORDER BY t.topic_id)) AS topic_id
+        FROM materials m
+        LEFT JOIN allocations a      ON a.allocation_id = m.allocation_id
+        LEFT JOIN offered_courses oc ON oc.offered_id = COALESCE(m.offered_id, a.offered_id)
+        WHERE m.material_id IN ({ids})
+        """
+    )
+    return {r["material_id"]: r["topic_id"] for r in rows}
+
+
+def generate_flashcards(db: Db, chunks: list[dict], categories: list[str], count: int) -> list[dict]:
+    """Cards from the given chunks, each linked to the chunk (and so the page and topic) it came from."""
     cards, seen, batch = [], set(), 0
-    while len(cards) < body.count and batch < (body.count // 8) + 3:
-        n = min(8, body.count - len(cards))
-        start = (batch * len(chunks) // max(1, body.count // 8 + 1)) % max(1, len(chunks))
+    chunk_tokens = [_tokens(f"{c.get('heading') or ''} {c['text']}") for c in chunks]
+    while len(cards) < count and batch < (count // 8) + 3:
+        n = min(8, count - len(cards))
+        start = (batch * len(chunks) // max(1, count // 8 + 1)) % max(1, len(chunks))
         data = llm.chat_json(
             GROUNDED,
             f"""Create {n} study flashcards from the material below, covering: {', '.join(CATEGORY_HINTS[c] for c in categories)}.
@@ -554,24 +599,59 @@ COURSE MATERIAL:
                 page = int(c.get("page")) if c.get("page") is not None else None
             except (TypeError, ValueError):
                 page = None
-            cards.append({"front": front[:500], "back": back[:500], "explanation": str(c.get("explanation") or "")[:500],
-                          "category": c.get("category") if c.get("category") in categories else categories[0], "page": page})
-            if len(cards) >= body.count:
+            card = {"front": front[:500], "back": back[:500], "explanation": str(c.get("explanation") or "")[:500],
+                    "category": c.get("category") if c.get("category") in categories else categories[0], "page": page}
+            chunk = match_chunk(card, chunks, chunk_tokens)
+            card["chunk"] = chunk
+            # The chunk's page is grounded in the document; the model's page is only a fallback.
+            card["page"] = (chunk.get("page") if chunk else None) or page
+            cards.append(card)
+            if len(cards) >= count:
                 break
-    if not cards:
-        raise HTTPException(502, "The AI couldn't create flashcards from this material. Please try again.")
+    topics = material_topics(db, [c["chunk"]["material_id"] for c in cards if c.get("chunk")])
+    for card in cards:
+        chunk = card.get("chunk") or {}
+        card["chunk_id"] = chunk.get("chunk_id")
+        card["topic_id"] = chunk.get("topic_id") or topics.get(chunk.get("material_id"))
+    return cards
 
+
+def save_deck(db: Db, user_id: int, course_id: int, material_id: int | None, title: str, categories: list[str], cards: list[dict]) -> int:
     deck_id = db.insert(
         "INSERT INTO flashcard_decks (user_id, material_id, title, categories) OUTPUT INSERTED.deck_id VALUES (?, ?, ?, ?)",
-        user.id, m["material_id"], m["title"][:200], ",".join(categories),
+        user_id, material_id, title[:200], ",".join(categories),
     )
     for pos, c in enumerate(cards):
         db.execute(
-            "INSERT INTO flashcards (course_id, topic_id, text_statement, answer, deck_id, category, explanation, page_number, position) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            course["course_id"], m["topic_id"], c["front"], c["back"], deck_id, c["category"], c["explanation"], c["page"], pos,
+            "INSERT INTO flashcards (course_id, topic_id, chunk_id, text_statement, answer, deck_id, category, explanation, "
+            "page_number, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            course_id, c.get("topic_id"), c.get("chunk_id"), c["front"], c["back"], deck_id, c["category"], c["explanation"],
+            c["page"], pos,
         )
+    return deck_id
+
+
+@router.post("/flashcards")
+def create_flashcards(body: FlashcardsIn, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
+    m = _student_material(db, user, int(body.material_id))
+    course = academic.material_course(db, m["material_id"])
+    if not course or not course["course_id"]:
+        raise HTTPException(422, "This material isn't linked to a course.")
+    categories = [c for c in body.categories if c in CATEGORY_HINTS] or ["concepts"]
+    cards = generate_flashcards(db, _chunks(db, [m["material_id"]]), categories, body.count)
+    if not cards:
+        raise HTTPException(502, "The AI couldn't create flashcards from this material. Please try again.")
+    for c in cards:  # a single material: fall back to its own topic
+        c["topic_id"] = c["topic_id"] or m["topic_id"]
+    deck_id = save_deck(db, user.id, course["course_id"], m["material_id"], m["title"], categories, cards)
     return {"id": str(deck_id)}
+
+
+def _source_label(title: str) -> str:
+    lecture = re.match(r"^(Lecture\s*\d+)", title or "", re.I)
+    if lecture:
+        return lecture.group(1)
+    return _short_title(title).split(" ")[0] if (title or "").lower().startswith("lecture") else (title or "")[:30]
 
 
 @router.get("/flashcards/{deck_id}")
@@ -579,21 +659,27 @@ def get_deck(deck_id: int, user: CurrentUser = Depends(require_student), db: Db 
     d = db.one("SELECT deck_id, title, material_id FROM flashcard_decks WHERE deck_id = ? AND user_id = ?", deck_id, user.id)
     if not d:
         raise HTTPException(404, "Deck not found.")
+    # A card's source is the material of the chunk it was made from (exam decks mix materials).
     cards = db.all(
-        "SELECT flashcard_id, text_statement, answer, explanation, page_number FROM flashcards WHERE deck_id = ? ORDER BY position",
-        deck_id,
+        """
+        SELECT f.flashcard_id, f.text_statement, f.answer, f.explanation, f.page_number,
+               COALESCE(dc.material_id, ?) AS material_id, m.title AS material_title
+        FROM flashcards f
+        LEFT JOIN document_chunks dc ON dc.chunk_id = f.chunk_id
+        LEFT JOIN materials m        ON m.material_id = COALESCE(dc.material_id, ?)
+        WHERE f.deck_id = ? ORDER BY f.position
+        """,
+        d["material_id"], d["material_id"], deck_id,
     )
-    label = _short_title(d["title"]).split(" ")[0] if d["title"].lower().startswith("lecture") else d["title"][:30]
-    lecture = re.match(r"^(Lecture\s*\d+)", d["title"], re.I)
-    label = lecture.group(1) if lecture else label
     return {
         "id": str(deck_id),
         "material_title": d["title"],
         "cards": [
             {
                 "id": str(c["flashcard_id"]), "front": c["text_statement"], "back": c["answer"], "explanation": c["explanation"] or "",
-                "source": {"label": f"{label} · p. {c['page_number']}", "material_id": str(d["material_id"]), "page": c["page_number"]}
-                if c["page_number"] else None,
+                "source": {"label": f"{_source_label(c['material_title'] or d['title'])} · p. {c['page_number']}",
+                           "material_id": str(c["material_id"]), "page": c["page_number"]}
+                if c["page_number"] and c["material_id"] else None,
             }
             for c in cards
         ],

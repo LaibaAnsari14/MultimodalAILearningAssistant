@@ -12,7 +12,7 @@ from ..security import CurrentUser, require_teacher
 from ..services import academic, exam, ingestion
 from ..services.removal import delete_material
 from ..services.notify import notify
-from .materials import _file_type_for, create_material, save_upload
+from .materials import _file_type_for, check_week, create_material, save_upload
 
 router = APIRouter(prefix="/teachers/me", tags=["teacher"])
 
@@ -203,10 +203,11 @@ async def upload(
     week_no = week_no or ingestion.week_from_title(name) or ingestion.week_from_title(file[0].filename)
     if not week_no:
         raise HTTPException(422, "Choose the week this material belongs to, so it appears in the Topic Tracker.")
+    week_no = check_week(db, allocations[0]["session_id"], week_no)
     material_id = create_material(
         db, title=name, file_type=_file_type_for(kind, file[0].filename or ""), uploaded_by=user.id,
         allocation_id=target_alloc["allocation_id"] if target_alloc else None, offered_id=offered_id,
-        visibility="public", original_filename=file[0].filename,
+        visibility="public", original_filename=file[0].filename, week_no=week_no,
     )
     paths, size, rel = await save_upload(material_id, file, kind)
     db.execute(
@@ -366,7 +367,7 @@ def exam_coverage(
     for a in allocations:
         courses.setdefault(a["course_id"], a)
     a = courses.get(course_id) or next(iter(courses.values()))
-    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    session = academic.get_session(db, a["session_id"])
     window = exam.exam_window(session, exam_type, db, a["course_id"])
     cov = exam.coverage(db, a["course_id"], a["session_id"], window)
     return {
@@ -391,11 +392,11 @@ class ExamWeeksIn(BaseModel):
 @router.put("/exam-weeks")
 def set_exam_weeks(body: ExamWeeksIn, user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
     """Change which weeks an exam covers for the whole course (every section and
-    teacher). Setting the default weeks again (1-8 / 9-16) removes the change."""
+    teacher). Setting the default weeks again (1-8 / 9-last week) removes the change."""
     a = next((x for x in academic.teacher_allocations(db, user.id) if x["course_id"] == body.course_id), None)
     if not a:
         raise HTTPException(403, "You don't teach this course.")
-    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    session = academic.get_session(db, a["session_id"])
     last = exam.max_week(session)
     if body.from_week > body.to_week:
         raise HTTPException(422, "The first week must be before the last week.")
@@ -416,7 +417,7 @@ def _exam_context(db: Db, teacher_id: int, course_id: int, exam_type: str) -> tu
     a = next((x for x in academic.teacher_allocations(db, teacher_id) if x["course_id"] == course_id), None)
     if not a:
         raise HTTPException(403, "You don't teach this course.")
-    session = db.one("SELECT session_id, session_name, start_date, end_date FROM sessions WHERE session_id = ?", a["session_id"])
+    session = academic.get_session(db, a["session_id"])
     return a, exam.exam_window(session, exam_type, db, a["course_id"])
 
 
