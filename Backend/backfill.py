@@ -111,6 +111,21 @@ def material_weeks() -> None:
         log.info("Uploads given a week from their title: %s", n)
 
 
+def chunk_topics() -> None:
+    """Teacher-lecture chunks whose heading isn't a sub-topic belong to the week topic."""
+    with session() as db:
+        n = db.execute(
+            """
+            UPDATE dc SET dc.topic_id = m.topic_id
+            FROM document_chunks dc
+            JOIN materials m ON m.material_id = dc.material_id
+            JOIN users u ON u.user_id = m.uploaded_by AND u.role = 'teacher'
+            WHERE dc.topic_id IS NULL AND m.topic_id IS NOT NULL
+            """
+        )
+        log.info("Chunks given their week topic: %s", n)
+
+
 def flashcard_links() -> None:
     with session() as db:
         decks = db.all(
@@ -155,4 +170,5 @@ if __name__ == "__main__":
     chunk_pages()
     chat_citations()
     material_weeks()
+    chunk_topics()
     flashcard_links()

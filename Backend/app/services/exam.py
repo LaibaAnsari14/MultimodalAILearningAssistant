@@ -332,7 +332,7 @@ def exam_chunks(db: Db, material_ids: list[int], cov: dict) -> list[dict]:
         FROM document_chunks dc JOIN materials m ON m.material_id = dc.material_id
         WHERE dc.material_id IN ({ids})
           AND (dc.topic_id IN ({','.join('?' * len(units))})
-               OR (dc.topic_id IS NULL AND m.topic_id IN ({','.join('?' * len(full))})))
+               OR ((dc.topic_id IS NULL OR dc.topic_id = m.topic_id) AND m.topic_id IN ({','.join('?' * len(full))})))
         ORDER BY m.topic_id, dc.material_id, dc.chunk_index
         """,
         *units, *full,

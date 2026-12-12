@@ -174,9 +174,9 @@ def week_from_title(text: str | None) -> int | None:
     return week if 1 <= week <= 30 else None
 
 
-def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: int, chunks: list[dict]) -> dict[str, int]:
+def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: int, chunks: list[dict]) -> tuple[int, dict[str, int]]:
     """Create (or reuse) the week module and its sub-topics for a teacher material and
-    link the material to the week. Returns {sub-topic name: topic_id}."""
+    link the material to the week. Returns (week topic_id, {sub-topic name: topic_id})."""
     parent_id = db.scalar(
         "SELECT topic_id FROM topics WHERE course_id = ? AND session_id = ? AND week_no = ? AND parent_topic_id IS NULL",
         course["course_id"], course["session_id"], week_no,
@@ -196,7 +196,13 @@ def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: i
             course["course_id"], course["session_id"], parent_id, week_no, name,
         )
     db.execute("UPDATE materials SET topic_id = ?, week_no = ? WHERE material_id = ?", parent_id, week_no, material_id)
-    return topic_by_name
+    return parent_id, topic_by_name
+
+
+def chunk_topic(heading: str | None, topic_by_name: dict[str, int], week_topic_id: int | None) -> int | None:
+    """The chunk's sub-topic, or the week topic when its heading isn't one (boilerplate
+    headings, headings past MAX_SUBTOPICS). None only for materials without a week topic."""
+    return topic_by_name.get(re.sub(r"\s+", " ", heading or "").strip(" #:-")) or week_topic_id
 
 
 def link_material_to_week(material_id: int, week_no: int) -> int:
@@ -211,12 +217,11 @@ def link_material_to_week(material_id: int, week_no: int) -> int:
             "SELECT chunk_id, section_heading FROM document_chunks WHERE material_id = ? ORDER BY chunk_index", material_id
         )
         chunks = [{"topic": r["section_heading"] or "", "content": ""} for r in rows]
-        topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
+        week_topic_id, topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
         for r in rows:
-            topic_id = topic_by_name.get(re.sub(r"\s+", " ", r["section_heading"] or "").strip(" #:-"))
-            if topic_id:
-                db.execute("UPDATE document_chunks SET topic_id = ? WHERE chunk_id = ?", topic_id, r["chunk_id"])
-        return db.scalar("SELECT topic_id FROM materials WHERE material_id = ?", material_id)
+            db.execute("UPDATE document_chunks SET topic_id = ? WHERE chunk_id = ?",
+                       chunk_topic(r["section_heading"], topic_by_name, week_topic_id), r["chunk_id"])
+        return week_topic_id
 
 
 # ----------------------------------------------------------------- pipeline
@@ -318,12 +323,13 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
            **({"duration_seconds": duration} if duration is not None else {}))
     chunks = make_chunks(blocks)
     topic_by_name: dict[str, int] = {}
+    week_topic_id = None  # student uploads stay untagged: they don't define course topics
 
     if m["uploader_role"] == "teacher" and not week_no:
         week_no = week_from_title(m["title"]) or week_from_title(m["original_filename"])
     with session() as db:
         if course and course["course_id"] and week_no and m["uploader_role"] == "teacher":
-            topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
+            week_topic_id, topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
 
     # 3) Indexing: embeddings + chunk rows -----------------------------------
     _stage(material_id, "indexing", 85)
@@ -355,7 +361,7 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
         db.execute(f"DELETE FROM keypoints WHERE chunk_id IN ({old_chunks})", material_id)
         db.execute("DELETE FROM document_chunks WHERE material_id = ?", material_id)
         for i, chunk in enumerate(chunks):
-            topic_id = topic_by_name.get(re.sub(r"\s+", " ", chunk["topic"]).strip(" #:-"))
+            topic_id = chunk_topic(chunk["topic"], topic_by_name, week_topic_id)
             db.execute(
                 "INSERT INTO document_chunks (material_id, topic_id, chunk_index, chunk_text, page_number, "
                 "section_heading, token_count, embedding_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
