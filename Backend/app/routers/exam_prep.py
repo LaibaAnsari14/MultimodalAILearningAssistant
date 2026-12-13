@@ -11,12 +11,12 @@ See app/services/exam.py for the rules.
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..db import Db, get_db
 from ..security import CurrentUser, require_student
 from ..services import academic, exam, llm
-from .practice import GROUNDED, SECONDS_PER_QUESTION, _generate_questions, _strs
+from .practice import QuizIn, GROUNDED, SECONDS_PER_QUESTION, _generate_questions, _strs
 
 router = APIRouter(prefix="/students/me/exam-prep", tags=["exam-prep"])
 
@@ -217,6 +217,7 @@ def get_summary(summary_id: int, user: CurrentUser = Depends(require_student), d
 class ExamQuizIn(ExamIn):
     count: int = Field(default=10, ge=3, le=20)
     difficulty: str = Field(default="easy", pattern="^(easy|challenging)$")
+    _normalize_difficulty = field_validator("difficulty", mode="before")(QuizIn.normalize_difficulty)
     question_type: str = Field(default="mcq", pattern="^(mcq|true_false)$")
 
 

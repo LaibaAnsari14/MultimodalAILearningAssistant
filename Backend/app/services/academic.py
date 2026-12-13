@@ -144,7 +144,7 @@ MATERIAL_SELECT = """
     SELECT m.material_id, m.title, m.file_type, m.visibility, m.processing_status, m.processing_stage,
            m.progress_percent, m.total_pages, m.file_count, m.duration_seconds, m.word_count,
            m.file_size_bytes, m.original_filename, m.upload_date, m.uploaded_by, m.allocation_id,
-           m.offered_id, m.topic_id, m.error_message, m.review_feedback,
+           m.offered_id, m.topic_id, m.week_no, m.error_message, m.review_feedback,
            u.role AS uploader_role, COALESCE(s.sname, t.tname, u.email) AS uploader_name
     FROM materials m
     LEFT JOIN users u    ON u.user_id = m.uploaded_by
@@ -207,9 +207,12 @@ def can_access_material(db: Db, user, material_id: int) -> bool:
     return user.role == "admin"
 
 
-def visible_material_ids(db: Db, student_id: int, course_id: int | None = None, indexed_only: bool = True) -> list[int]:
+def visible_material_ids(db: Db, student_id: int, course_id: int | None = None, indexed_only: bool = True,
+                         *, allocation_id: int | None = None) -> list[int]:
     ids: list[int] = []
     for a in student_allocations(db, student_id):
+        if allocation_id is not None and a["allocation_id"] != allocation_id:
+            continue
         if course_id and a["course_id"] != course_id:
             continue
         rows = db.all(
@@ -239,6 +242,8 @@ def material_item(row: dict, me: int, bookmarked: bool = False) -> dict:
         "title": row["title"],
         "type": ui_material_type(row["file_type"]),
         "uploader": uploader_payload(row, me),
+        "uploaded_by": row["uploaded_by"],
+        "week_no": row.get("week_no"),
         "page_count": row.get("total_pages"),
         "file_count": row.get("file_count"),
         "duration_seconds": row.get("duration_seconds"),
@@ -255,7 +260,7 @@ def material_item(row: dict, me: int, bookmarked: bool = False) -> dict:
 def course_topics(db: Db, course_id: int, session_id: int) -> list[dict]:
     return db.all(
         "SELECT topic_id, parent_topic_id, week_no, topic_name FROM topics "
-        "WHERE course_id = ? AND session_id = ? ORDER BY week_no, parent_topic_id, topic_id",
+        "WHERE course_id = ? AND session_id = ? AND week_no > 0 ORDER BY week_no, parent_topic_id, topic_id",
         course_id, session_id,
     )
 
@@ -284,6 +289,10 @@ def build_modules(topics: list[dict], covered: set[int]) -> list[dict]:
 
 def coverage_percent(db: Db, course_id: int, session_id: int, allocation_id: int) -> int:
     modules = build_modules(course_topics(db, course_id, session_id), covered_topic_ids(db, allocation_id))
+    return module_coverage_percent(modules)
+
+
+def module_coverage_percent(modules: list[dict]) -> int:
     units = sum(max(1, len(m["children"])) for m in modules)
     if not units:
         return 0

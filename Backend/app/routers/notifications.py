@@ -9,7 +9,7 @@ router = APIRouter(tags=["notifications"])
 
 LIST_SQL = """
     SELECT TOP 100 n.notification_id, n.text_message, n.is_read, n.created_at, n.audience, n.kind, n.title,
-           n.action_type, n.action_label, n.target_id, n.sender_id,
+           n.action_type, n.action_label, n.target_id, n.sender_id, n.allocation_id,
            t.tname AS teacher_name,
            CASE WHEN a.teacher_id = n.sender_id THEN 1 ELSE 0 END AS is_allocated,
            c.course_code, c.course_name, oc.semester, a.section_name
@@ -31,6 +31,8 @@ def _to_api(r: dict) -> dict:
         "title": r["title"] or r["text_message"][:80],
         "message": r["text_message"],
         "created_at": r["created_at"],
+        "allocation_id": r["allocation_id"],
+        "target_id": r["target_id"],
         "read": bool(r["is_read"]),
         "teacher": {"name": r["teacher_name"], "is_allocated": bool(r["is_allocated"])} if r["teacher_name"] else None,
         "course": {"code": r["course_code"], "name": r["course_name"], "semester": r["semester"], "section": r["section_name"]}

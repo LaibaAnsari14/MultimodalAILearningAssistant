@@ -12,3 +12,5 @@ PyJWT
 bcrypt
 faster-whisper
 av
+Pillow
+pytesseract

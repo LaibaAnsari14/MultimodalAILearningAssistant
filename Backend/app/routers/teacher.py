@@ -11,13 +11,13 @@ from ..security import CurrentUser, require_teacher
 from ..services import academic, exam, ingestion
 from ..services.removal import delete_material
 from ..services.notify import notify
-from .materials import _file_type_for, create_material, save_upload
+from .materials import _file_type_for, normalize_kind, create_material, save_upload
 
 router = APIRouter(prefix="/teachers/me", tags=["teacher"])
 
 
 def _teacher(db: Db, teacher_id: int) -> dict:
-    return db.one(
+    row = db.one(
         """
         SELECT t.tname, t.employee_id, t.designation, d.dept_name, u.email, u.contact_email, u.phone, u.bio, u.avatar_url
         FROM teachers t JOIN users u ON u.user_id = t.teacher_id LEFT JOIN departments d ON d.dept_id = t.dept_id
@@ -25,6 +25,9 @@ def _teacher(db: Db, teacher_id: int) -> dict:
         """,
         teacher_id,
     )
+    if not row:
+        raise HTTPException(404, "Teacher profile not found.")
+    return row
 
 
 def _grouped_courses(db: Db, teacher_id: int) -> list[dict]:
@@ -118,7 +121,7 @@ def tracker(allocation_id: int | None = Query(default=None), user: CurrentUser =
     allocations = academic.teacher_allocations(db, user.id)
     if not allocations:
         return {"allocations": [], "allocation": None, "weeks": []}
-    a = next((x for x in allocations if x["allocation_id"] == allocation_id), allocations[0])
+    a = academic.teacher_allocation(db, user.id, allocation_id) if allocation_id is not None else allocations[0]
     modules = academic.build_modules(academic.course_topics(db, a["course_id"], a["session_id"]), academic.covered_topic_ids(db, a["allocation_id"]))
     week_material = {r["topic_id"]: r["title"] for r in db.all(
         "SELECT topic_id, title FROM materials WHERE topic_id IS NOT NULL AND (allocation_id = ? OR (allocation_id IS NULL AND offered_id = ?)) "
@@ -132,6 +135,7 @@ def tracker(allocation_id: int | None = Query(default=None), user: CurrentUser =
         ],
         "allocation": {"id": str(a["allocation_id"]), "course_id": str(a["course_id"]), "offered_id": str(a["offered_id"]),
                        "code": a["course_code"], "name": a["course_name"], "section": a["section_name"]},
+        "taught_percent": academic.module_coverage_percent(modules),
         "weeks": [
             {
                 "topic_id": str(m["topic_id"]),
@@ -154,21 +158,38 @@ class TaughtIn(BaseModel):
 @router.put("/allocations/{allocation_id}/topics/{topic_id}")
 def set_taught(allocation_id: int, topic_id: int, body: TaughtIn, user: CurrentUser = Depends(require_teacher), db: Db = Depends(get_db)):
     a = academic.teacher_allocation(db, user.id, allocation_id)
-    topic = db.one("SELECT topic_id, parent_topic_id FROM topics WHERE topic_id = ? AND course_id = ?", topic_id, a["course_id"])
+    topic = db.one("SELECT topic_id, parent_topic_id FROM topics WHERE topic_id = ? AND course_id = ? AND session_id = ? AND week_no > 0",
+                   topic_id, a["course_id"], a["session_id"])
     if not topic:
         raise HTTPException(404, "Topic not found.")
-    # A week (parent) toggle applies to all its sub-topics.
-    ids = [topic_id] + [r["topic_id"] for r in db.all("SELECT topic_id FROM topics WHERE parent_topic_id = ?", topic_id)]
-    for tid in ids:
+    # Serialize changes within an allocation so a week toggle and a child
+    # toggle cannot race when updating the stored parent status.
+    db.scalar("SELECT allocation_id FROM allocations WITH (UPDLOCK, HOLDLOCK) WHERE allocation_id = ?", allocation_id)
+
+    def save_status(tid: int, taught: bool) -> None:
         db.execute(
             """
-            MERGE covered_topics AS t USING (SELECT ? AS topic_id, ? AS allocation_id) AS s
+            MERGE covered_topics WITH (HOLDLOCK) AS t USING (SELECT ? AS topic_id, ? AS allocation_id) AS s
               ON t.topic_id = s.topic_id AND t.allocation_id = s.allocation_id
             WHEN MATCHED THEN UPDATE SET is_taught = ?, covered_at = SYSDATETIME()
             WHEN NOT MATCHED THEN INSERT (topic_id, allocation_id, is_taught) VALUES (?, ?, ?);
             """,
-            tid, allocation_id, body.taught, tid, allocation_id, body.taught,
+            tid, allocation_id, taught, tid, allocation_id, taught,
         )
+
+    parent_id = topic["parent_topic_id"]
+    week_id = parent_id or topic_id
+    children = db.all(
+        "SELECT topic_id FROM topics WHERE parent_topic_id = ? AND course_id = ? AND session_id = ? AND week_no > 0 ORDER BY topic_id",
+        week_id, a["course_id"], a["session_id"],
+    )
+    save_status(topic_id, body.taught)
+    if parent_id is None:
+        for child in children:
+            save_status(child["topic_id"], body.taught)
+    elif children:
+        covered = academic.covered_topic_ids(db, allocation_id)
+        save_status(parent_id, all(child["topic_id"] in covered for child in children))
     return {"ok": True}
 
 
@@ -194,7 +215,7 @@ async def upload(
         target_alloc = next((a for a in allocations if str(a["allocation_id"]) == allocation_id), None)
         if not target_alloc:
             raise HTTPException(403, "You don't teach this section.")
-    kind = {"pdf": "document", "image": "images", "voice": "audio"}.get(type, type)
+    kind = normalize_kind(type)
     if kind not in ("document", "images", "handwritten", "audio", "video"):
         raise HTTPException(422, "Unsupported material type.")
 
@@ -224,7 +245,7 @@ def my_uploads(user: CurrentUser = Depends(require_teacher), db: Db = Depends(ge
     rows = db.all(
         academic.MATERIAL_SELECT.replace(
             "FROM materials m",
-            ", tp.week_no, c.course_code, c.course_name, al.section_name FROM materials m",
+            ", tp.week_no AS topic_week_no, c.course_code, c.course_name, al.section_name, COALESCE(m.offered_id, al.offered_id) AS course_offered_id FROM materials m",
         )
         + """
         LEFT JOIN topics tp          ON tp.topic_id = m.topic_id
@@ -240,9 +261,11 @@ def my_uploads(user: CurrentUser = Depends(require_teacher), db: Db = Depends(ge
         "items": [
             {
                 **academic.material_item(r, user.id),
-                "week_no": r["week_no"],
+                "week_no": r["week_no"] or r["topic_week_no"] or None,
                 "course": {"code": r["course_code"], "name": r["course_name"]} if r["course_code"] else None,
                 "section": r["section_name"] or "All sections",
+                "allocation_id": r["allocation_id"],
+                "offered_id": r["course_offered_id"],
                 "processing_stage": r["processing_stage"],
                 "progress_percent": r["progress_percent"],
                 "error": r["error_message"] if r["processing_status"] == "failed" else None,

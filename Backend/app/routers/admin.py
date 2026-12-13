@@ -547,7 +547,7 @@ def materials(
         params += [f"%{q.strip()}%"] * 5
     rows = db.all(
         academic.MATERIAL_SELECT.replace("SELECT m.material_id", "SELECT TOP 200 m.material_id").replace(
-            "FROM materials m", ", c.course_code, c.course_name, al.section_name, tp.week_no FROM materials m"
+            "FROM materials m", ", c.course_code, c.course_name, al.section_name, tp.week_no AS topic_week_no FROM materials m"
         )
         + f"""
         LEFT JOIN allocations al     ON al.allocation_id = m.allocation_id
@@ -564,7 +564,7 @@ def materials(
                 "id": str(r["material_id"]), "title": r["title"], "type": academic.ui_material_type(r["file_type"]),
                 "course": {"code": r["course_code"], "name": r["course_name"]} if r["course_code"] else None,
                 "section": r["section_name"] or ("All sections" if r["uploader_role"] == "teacher" else None),
-                "week_no": r["week_no"], "uploader": {"name": r["uploader_name"], "role": r["uploader_role"]},
+                "week_no": r["week_no"] or r["topic_week_no"] or None, "uploader": {"name": r["uploader_name"], "role": r["uploader_role"]},
                 "visibility": r["visibility"], "status": r["processing_status"], "error": r["error_message"],
                 "size_bytes": r["file_size_bytes"], "uploaded_at": r["upload_date"],
             }

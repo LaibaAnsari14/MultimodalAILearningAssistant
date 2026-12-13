@@ -50,7 +50,13 @@ class Settings:
     password_reset_resend_seconds = 60
 
     # --- LLM (Ollama) ---
-    ollama_host = _env("OLLAMA_HOST", "http://localhost:11434")
+    # --- LLM (Ollama) ---
+    ollama_host = (
+            _env("OLLAMA_HOST")
+            or _env("OLLAMA_BASE_URL")
+            or _env("OLLAMA_URL")
+            or "http://127.0.0.1:11434"
+        )
     ollama_model = _env("OLLAMA_MODEL", "qwen2.5:7b")
     ollama_num_ctx = int(_env("OLLAMA_NUM_CTX", "8192"))
 

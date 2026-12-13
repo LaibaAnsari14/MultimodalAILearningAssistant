@@ -2,10 +2,9 @@
 
 import json
 import re
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..db import Db, get_db
 from ..security import CurrentUser, require_student
@@ -82,27 +81,42 @@ def catalog(user: CurrentUser = Depends(require_student), db: Db = Depends(get_d
 
 
 @router.get("/practice/history")
-def history(user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
+def history(user: CurrentUser = Depends(require_student), db: Db = Depends(get_db),
+            difficulty_level: str | None = None, quiz_type: str | None = None):
+    quiz_filters = []
+    quiz_params = [user.id]
+    if difficulty_level is not None:
+        difficulty_level = QuizIn.normalize_difficulty(difficulty_level)
+        if difficulty_level not in {"easy", "challenging"}:
+            raise HTTPException(422, "Unsupported quiz difficulty.")
+        quiz_filters.append(" AND q.difficulty_level = ?")
+        quiz_params.append(difficulty_level)
+    if quiz_type is not None:
+        quiz_type = quiz_type.strip().lower()
+        if quiz_type not in {"mcq", "true_false"}:
+            raise HTTPException(422, "Unsupported quiz type.")
+        quiz_filters.append(" AND q.quiz_type = ?")
+        quiz_params.append(quiz_type)
     summaries = db.all(
         "SELECT s.summary_id, s.generated_at, m.title FROM summaries s JOIN materials m ON m.material_id = s.material_id "
-        "WHERE s.user_id = ? ORDER BY s.generated_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
+        "WHERE s.user_id = ? ORDER BY s.generated_at DESC",
         user.id,
     )
     quizzes = db.all(
-        "SELECT q.quiz_id, q.title, q.total_questions, qa.total_score, qa.finished_at FROM quiz_attempts qa "
-        "JOIN quizzes q ON q.quiz_id = qa.quiz_id WHERE qa.student_id = ? AND qa.finished_at IS NOT NULL "
-        "ORDER BY qa.finished_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
-        user.id,
+        "SELECT q.quiz_id, q.title, q.total_questions, qa.attempt_id, q.difficulty_level, q.quiz_type, qa.total_score, qa.started_at, qa.finished_at FROM quiz_attempts qa "
+        "JOIN quizzes q ON q.quiz_id = qa.quiz_id WHERE qa.student_id = ?"
+        + "".join(quiz_filters) + " ORDER BY COALESCE(qa.finished_at, qa.started_at) DESC, qa.attempt_id DESC",
+        *quiz_params,
     )
     decks = db.all(
         "SELECT d.deck_id, d.title, d.created_at, (SELECT COUNT(*) FROM flashcards f WHERE f.deck_id = d.deck_id) AS cards "
-        "FROM flashcard_decks d WHERE d.user_id = ? ORDER BY d.created_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
+        "FROM flashcard_decks d WHERE d.user_id = ? ORDER BY d.created_at DESC",
         user.id,
     )
     exam_summaries = db.all(
         "SELECT s.exam_summary_id, s.exam_type, s.generated_at, c.course_name FROM exam_summaries s "
         "JOIN courses c ON c.course_id = s.course_id WHERE s.user_id = ? "
-        "ORDER BY s.generated_at DESC OFFSET 0 ROWS FETCH NEXT 20 ROWS ONLY",
+        "ORDER BY s.generated_at DESC",
         user.id,
     )
     items = (
@@ -110,11 +124,12 @@ def history(user: CurrentUser = Depends(require_student), db: Db = Depends(get_d
         + [{"id": str(s["exam_summary_id"]), "kind": "exam_summary",
             "title": f"{academic.abbreviation(s['course_name'])} {'mid-term' if s['exam_type'] == 'mids' else 'final'} exam summary",
             "score": None, "total": None, "created_at": s["generated_at"]} for s in exam_summaries]
-        + [{"id": str(q["quiz_id"]), "kind": "quiz", "title": re.sub(r"\s+Quiz$", "", q["title"]), "score": int(q["total_score"] or 0),
-            "total": q["total_questions"], "created_at": q["finished_at"]} for q in quizzes]
+        + [{"id": str(q["quiz_id"]), "kind": "quiz", "attempt_id": q["attempt_id"],
+            "difficulty_level": q["difficulty_level"], "quiz_type": q["quiz_type"], "title": re.sub(r"\s+Quiz$", "", q["title"]), "score": int(q["total_score"] or 0) if q["finished_at"] else None,
+            "total": q["total_questions"], "created_at": q["finished_at"] or q["started_at"]} for q in quizzes]
         + [{"id": str(d["deck_id"]), "kind": "flashcards", "title": d["title"], "score": None, "total": d["cards"], "created_at": d["created_at"]} for d in decks]
     )
-    return sorted(items, key=lambda i: i["created_at"] or "", reverse=True)
+    return sorted(items, key=lambda i: str(i["created_at"] or ""), reverse=True)
 
 
 # ----------------------------------------------------------------- summaries
@@ -200,6 +215,15 @@ class QuizIn(BaseModel):
     count: int = Field(ge=3, le=20)
     difficulty: str = Field(pattern="^(easy|challenging)$")
     question_type: str = Field(pattern="^(mcq|true_false)$")
+
+    @field_validator("difficulty", mode="before")
+    @classmethod
+    def normalize_difficulty(cls, value):
+        if isinstance(value, str):
+            value = value.strip().lower()
+            # Preserve the existing stored difficulty and adaptive question mix.
+            return "challenging" if value in {"difficult", "hard", "medium", "mixed"} else value
+        return value
 
 
 def _generate_questions(context_chunks: list[dict], count: int, difficulty: str, qtype: str) -> list[dict]:
@@ -311,9 +335,10 @@ def create_quiz(body: QuizIn, user: CurrentUser = Depends(require_student), db: 
     return {"id": str(quiz_id)}
 
 
-def _attempt(db: Db, user_id: int, quiz_id: int) -> dict:
+def _attempt(db: Db, user_id: int, quiz_id: int, *, lock: bool = False) -> dict:
+    lock_hint = " WITH (UPDLOCK, HOLDLOCK)" if lock else ""
     a = db.one(
-        "SELECT TOP 1 qa.*, q.title, q.total_questions, q.time_limit_seconds, q.course_id FROM quiz_attempts qa "
+        f"SELECT TOP 1 qa.*, q.title, q.total_questions, q.time_limit_seconds, q.course_id, q.difficulty_level, q.quiz_type, DATEDIFF(second, qa.started_at, SYSDATETIME()) AS elapsed_seconds FROM quiz_attempts qa{lock_hint} "
         "JOIN quizzes q ON q.quiz_id = qa.quiz_id WHERE qa.quiz_id = ? AND qa.student_id = ? ORDER BY qa.attempt_id DESC",
         quiz_id, user_id,
     )
@@ -329,8 +354,10 @@ def quiz_session(quiz_id: int, user: CurrentUser = Depends(require_student), db:
     return {
         "id": str(quiz_id), "title": a["title"], "total": a["total_questions"],
         "time_limit_seconds": a["time_limit_seconds"] or a["total_questions"] * SECONDS_PER_QUESTION,
-        "started_at": a["started_at"], "difficulty_label": a["difficulty_label"] or "Medium", "answered": answered,
+        "started_at": a["started_at"], "elapsed_seconds": max(0, a["elapsed_seconds"] or 0),
+        "difficulty_label": a["difficulty_label"] or "Medium", "answered": answered,
         "finished": a["finished_at"] is not None,
+        "attempt_id": a["attempt_id"], "difficulty_level": a["difficulty_level"], "quiz_type": a["quiz_type"],
     }
 
 
@@ -357,13 +384,13 @@ def next_question(quiz_id: int, user: CurrentUser = Depends(require_student), db
 
 
 class AnswerIn(BaseModel):
-    question_id: str
-    option_id: str
+    question_id: int = Field(gt=0)
+    option_id: int = Field(gt=0)
 
 
 @router.post("/quizzes/{quiz_id}/answers")
 def answer(quiz_id: int, body: AnswerIn, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    a = _attempt(db, user.id, quiz_id)
+    a = _attempt(db, user.id, quiz_id, lock=True)
     if a["finished_at"]:
         raise HTTPException(409, "This quiz is already finished.")
     opt = db.one(
@@ -373,7 +400,11 @@ def answer(quiz_id: int, body: AnswerIn, user: CurrentUser = Depends(require_stu
     )
     if not opt:
         raise HTTPException(422, "That answer doesn't belong to this question.")
-    if db.scalar("SELECT COUNT(*) FROM quiz_answers WHERE attempt_id = ? AND question_id = ?", a["attempt_id"], int(body.question_id)):
+    saved = db.one("SELECT selected_option_id FROM quiz_answers WHERE attempt_id = ? AND question_id = ?",
+                   a["attempt_id"], body.question_id)
+    if saved:
+        if saved["selected_option_id"] == body.option_id:
+            return {"difficulty_label": a["difficulty_label"]}
         raise HTTPException(409, "This question was already answered.")
     db.execute(
         "INSERT INTO quiz_answers (attempt_id, question_id, selected_option_id, is_correct) VALUES (?, ?, ?, ?)",
@@ -387,14 +418,19 @@ def answer(quiz_id: int, body: AnswerIn, user: CurrentUser = Depends(require_stu
     return {"difficulty_label": label}
 
 
+class FinishIn(BaseModel):
+    time_taken_seconds: int = Field(ge=0)
+
+
 @router.post("/quizzes/{quiz_id}/finish")
-def finish(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    a = _attempt(db, user.id, quiz_id)
+def finish(quiz_id: int, body: FinishIn | None = None, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
+    a = _attempt(db, user.id, quiz_id, lock=True)
     if a["finished_at"]:
-        return {"id": str(quiz_id)}
+        return _result(db, a)
     correct = db.scalar("SELECT COUNT(*) FROM quiz_answers WHERE attempt_id = ? AND is_correct = 1", a["attempt_id"])
-    started = datetime.fromisoformat(a["started_at"]) if a["started_at"] else datetime.now()
-    seconds = max(1, int((datetime.now() - started).total_seconds()))
+    seconds = max(1, a["elapsed_seconds"] or 0)
+    if body is not None:
+        seconds = min(seconds, max(1, body.time_taken_seconds))
     db.execute(
         "UPDATE quiz_attempts SET total_score = ?, finished_at = SYSDATETIME(), time_taken_seconds = ? WHERE attempt_id = ?",
         correct, seconds, a["attempt_id"],
@@ -440,12 +476,18 @@ def finish(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = 
         if weak:
             notify(db, user.id, title=f"Revise {t['topic_name']}", message=f"Your last quiz score on {t['topic_name']} was {pct}%.",
                    audience="suggestion", kind="revise", action_type="revise_topic", action_label="Revise", target_id=t["topic_id"])
-    return {"id": str(quiz_id)}
+    return _result(db, {**a, "total_score": correct, "time_taken_seconds": seconds, "finished_at": True})
 
 
 @router.get("/quizzes/{quiz_id}/result")
 def result(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    a = _attempt(db, user.id, quiz_id)
+    return _result(db, _attempt(db, user.id, quiz_id))
+
+
+def _result(db: Db, a: dict) -> dict:
+    if not a["finished_at"]:
+        raise HTTPException(409, "Finish the quiz to see the results.")
+    quiz_id = a["quiz_id"]
     rows = db.all(
         "SELECT q.topic_label, q.topic_id, COUNT(*) AS asked, SUM(CASE WHEN ans.is_correct = 1 THEN 1 ELSE 0 END) AS correct "
         "FROM quiz_questions q LEFT JOIN quiz_answers ans ON ans.question_id = q.question_id AND ans.attempt_id = ? "
@@ -468,10 +510,16 @@ def result(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = 
         })
     ranked = sorted(topics, key=lambda t: t["accuracy_percent"], reverse=True)
     weakest = ranked[-1] if ranked else None
-    correct = int(a["total_score"] or 0) if a["finished_at"] else db.scalar(
-        "SELECT COUNT(*) FROM quiz_answers WHERE attempt_id = ? AND is_correct = 1", a["attempt_id"]
-    )
+    correct = int(a["total_score"] or 0)
+    total = a["total_questions"]
+    questions = _question_results(db, a["attempt_id"], quiz_id)
     return {
+        "attempt_id": a["attempt_id"], "quiz_id": quiz_id,
+        "score": correct, "total_questions": total,
+        "accuracy_percent": round(100 * correct / total) if total else 0,
+        "time_taken_seconds": a["time_taken_seconds"] or 0,
+        "question_results": questions,
+        "questions": questions,
         "id": str(quiz_id),
         "title": re.sub(r"\s+Quiz$", "", a["title"]),
         "total": a["total_questions"],
@@ -487,19 +535,53 @@ def result(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = 
 
 @router.get("/quizzes/{quiz_id}/review")
 def review(quiz_id: int, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
-    a = _attempt(db, user.id, quiz_id)
-    questions = db.all("SELECT question_id, question_text, topic_label FROM quiz_questions WHERE quiz_id = ? ORDER BY position", quiz_id)
-    answers = {r["question_id"]: r["selected_option_id"] for r in db.all(
-        "SELECT question_id, selected_option_id FROM quiz_answers WHERE attempt_id = ?", a["attempt_id"])}
-    out = []
-    for q in questions:
-        options = db.all("SELECT option_id, option_text, is_correct FROM quiz_options WHERE question_id = ? ORDER BY option_id", q["question_id"])
-        out.append({
-            "id": str(q["question_id"]), "text": q["question_text"], "topic": q["topic_label"],
-            "selected_option_id": str(answers[q["question_id"]]) if answers.get(q["question_id"]) else None,
-            "options": [{"id": str(o["option_id"]), "label": o["option_text"], "correct": bool(o["is_correct"])} for o in options],
+    return _result(db, _attempt(db, user.id, quiz_id))
+
+
+@router.get("/quiz-attempts/{attempt_id}")
+def saved_attempt(attempt_id: int, user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
+    attempt = db.one(
+        """SELECT qa.*, q.title, q.total_questions FROM quiz_attempts qa
+           JOIN quizzes q ON q.quiz_id = qa.quiz_id
+           WHERE qa.attempt_id = ? AND qa.student_id = ?""",
+        attempt_id, user.id,
+    )
+    if not attempt:
+        raise HTTPException(404, "Attempt not found.")
+    return _result(db, attempt)
+
+
+def _question_results(db: Db, attempt_id: int, quiz_id: int) -> list[dict]:
+    rows = db.all(
+        """SELECT q.question_id, q.question_text, q.topic_label, a.selected_option_id, a.is_correct,
+                  o.option_id, o.option_text, o.is_correct AS option_correct
+           FROM quiz_questions q
+           LEFT JOIN quiz_answers a ON a.question_id = q.question_id AND a.attempt_id = ?
+           LEFT JOIN quiz_options o ON o.question_id = q.question_id
+           WHERE q.quiz_id = ? ORDER BY q.position, q.question_id, o.option_id""",
+        attempt_id, quiz_id,
+    )
+    questions = {}
+    for row in rows:
+        question_id = row["question_id"]
+        selected = row["selected_option_id"]
+        question = questions.setdefault(question_id, {
+            "question_id": question_id, "question_text": row["question_text"],
+            "id": str(question_id), "text": row["question_text"], "topic": row["topic_label"],
+            "selected_option_id": selected, "is_correct": bool(row["is_correct"]),
+            "selected_option_text": None, "correct_option_text": None, "options": [],
         })
-    return {"id": str(quiz_id), "title": a["title"], "questions": out}
+        if row["option_id"] is None:
+            continue
+        correct = bool(row["option_correct"])
+        question["options"].append({
+            "id": str(row["option_id"]), "label": row["option_text"], "correct": correct,
+        })
+        if correct:
+            question["correct_option_text"] = row["option_text"]
+        if row["option_id"] == selected:
+            question["selected_option_text"] = row["option_text"]
+    return list(questions.values())
 
 
 # ----------------------------------------------------------------- flashcards

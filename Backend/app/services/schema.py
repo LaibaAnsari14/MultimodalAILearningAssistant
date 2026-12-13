@@ -15,6 +15,7 @@ DEFAULT_PASSWORD_HASH = "$2b$12$1IWpATVJ3EI8WdtcCadfCeIP8ZY7yYfq6.rUWoaPERJtt55X
 DEFAULT_ADMIN_EMAIL = "admin@curiocortex.edu"
 
 STEPS = [
+    "IF COL_LENGTH('materials', 'week_no') IS NULL ALTER TABLE materials ADD week_no INT NULL",
     # 002 — tutor conversations
     "IF COL_LENGTH('chat_history', 'thread_id') IS NULL ALTER TABLE chat_history ADD thread_id NVARCHAR(40) NULL",
     "IF COL_LENGTH('chat_history', 'topic_id') IS NULL ALTER TABLE chat_history ADD topic_id INT NULL",

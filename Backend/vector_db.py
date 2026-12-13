@@ -155,6 +155,8 @@ def store_material_chunks(material, chunks):
             "allocation_id": int(material.get("allocation_id") or -1),
             "filename": material.get("filename") or "",
             "topic": chunk.get("topic") or "",
+            "topic_id": int(chunk.get("topic_id") or -1),
+            "visibility": material.get("visibility") or "private",
             "start_page": int(chunk.get("start_page") or 0),
             "end_page": int(chunk.get("end_page") or 0),
             "chunk_index": i,

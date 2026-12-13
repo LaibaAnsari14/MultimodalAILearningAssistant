@@ -246,10 +246,10 @@ class RecentIn(BaseModel):
 @router.get("/search")
 def search(q: str = Query(min_length=1, max_length=200), user: CurrentUser = Depends(require_student), db: Db = Depends(get_db)):
     ids = academic.visible_material_ids(db, user.id, indexed_only=False)
-    if not ids:
+    terms = q.lower().split()[:6]
+    if not terms:
         return {"groups": []}
-    terms = [t for t in q.lower().split() if t][:6]
-    id_list = ",".join(str(i) for i in ids)
+    id_list = ",".join(str(i) for i in ids) or "NULL"
     where = " AND ".join(["(LOWER(m.title) LIKE ? OR LOWER(c.course_name) LIKE ? OR LOWER(c.course_code) LIKE ?)"] * len(terms))
     params = [p for t in terms for p in (f"%{t}%",) * 3]
     rows = db.all(
@@ -277,7 +277,47 @@ def search(q: str = Query(min_length=1, max_length=200), user: CurrentUser = Dep
         }
         for r in rows
     ]
-    return {"groups": [{"id": "materials", "label": "Lecture materials", "total": len(items), "items": items[:4]}] if items else []}
+    def matches(*fields):
+        text = " ".join(str(field or "") for field in fields).lower()
+        return all(term in text for term in terms)
+
+    courses, topics = {}, {}
+    for allocation in academic.student_allocations(db, user.id):
+        course_id = allocation["course_id"]
+        title = allocation["course_name"]
+        code = allocation["course_code"]
+        course = {"course_id": course_id, "course_name": title, "course_code": code}
+        if matches(code, title):
+            courses[course_id] = {**course, "title": title, "subtitle": code}
+        for topic in db.all(
+            f"""SELECT tp.topic_id, tp.topic_name,
+                       (SELECT TOP 1 m.material_id FROM materials m
+                        WHERE m.material_id IN ({id_list}) AND (
+                            m.topic_id = tp.topic_id OR EXISTS (
+                                SELECT 1 FROM document_chunks dc
+                                WHERE dc.material_id = m.material_id AND dc.topic_id = tp.topic_id
+                            )
+                        ) ORDER BY m.upload_date DESC, m.material_id DESC) AS material_id
+                FROM topics tp
+                WHERE tp.course_id = ? AND tp.session_id = ?
+                AND (EXISTS (SELECT 1 FROM covered_topics ct WHERE ct.topic_id = tp.topic_id AND ct.allocation_id = ?)
+                  OR EXISTS (SELECT 1 FROM materials m WHERE m.topic_id = tp.topic_id AND m.material_id IN ({id_list}))
+                  OR EXISTS (SELECT 1 FROM document_chunks dc WHERE dc.topic_id = tp.topic_id AND dc.material_id IN ({id_list})))""",
+            course_id, allocation["session_id"], allocation["allocation_id"],
+        ):
+            if matches(topic["topic_name"], code, title):
+                topics[topic["topic_id"]] = {
+                    **course, "title": topic["topic_name"], "subtitle": title,
+                    "material_id": topic["material_id"],
+                }
+    return {"groups": [
+        {"id": key, "label": label, "total": len(results), "items": results}
+        for key, label, results in (
+            ("topics", "Topics", list(topics.values())),
+            ("materials", "Materials", items),
+            ("courses", "Courses", list(courses.values())),
+        ) if results
+    ]}
 
 
 @router.get("/students/me/recent-searches")

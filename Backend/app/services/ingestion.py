@@ -11,10 +11,12 @@ teacher's "Preparing your material" screen can poll it.
 """
 
 import logging
+import os
 import re
 import threading
 import uuid
 from pathlib import Path
+from zipfile import ZipFile
 
 from ..db import session
 from . import academic, media
@@ -44,8 +46,37 @@ def _get_converter():
 # ----------------------------------------------------------------- extraction
 
 
+def _photo_text(path: Path) -> str:
+    """Read a photo with orientation correction and contrast enhancement."""
+    import pytesseract
+    from PIL import Image, ImageFilter, ImageOps
+
+    with Image.open(path) as source:
+        image = ImageOps.grayscale(ImageOps.exif_transpose(source))
+        image.thumbnail((2400, 2400))
+        image = ImageOps.autocontrast(image, cutoff=1).filter(ImageFilter.SHARPEN)
+        executable = os.getenv("TESSERACT_CMD")
+        if executable:
+            pytesseract.pytesseract.tesseract_cmd = executable
+        return pytesseract.image_to_string(
+            image, lang=os.getenv("TESSERACT_LANG", "eng"), config="--psm 11", timeout=30,
+        ).strip()
+
+
 def extract_blocks(path: Path, page_offset: int = 0) -> list[dict]:
     """Docling -> [{text, heading, page}] in reading order (OCR for scans/images)."""
+    if path.suffix.lower() in {".txt", ".md"}:
+        blocks = extract_text_file(path.read_text(encoding="utf-8-sig"))
+        for block in blocks:
+            block["page"] += page_offset
+        return blocks
+    if path.suffix.lower() in media.IMAGE_EXT:
+        try:
+            text = _photo_text(path)
+            if text:
+                return [{"text": text, "heading": "Photo notes", "page": page_offset + 1}]
+        except Exception:
+            log.warning("Tesseract could not read %s; trying Docling", path.name, exc_info=True)
     from docling_core.types.doc import DocItemLabel  # type: ignore
 
     result = _get_converter().convert(str(path))
@@ -53,11 +84,12 @@ def extract_blocks(path: Path, page_offset: int = 0) -> list[dict]:
     blocks, heading = [], "Introduction"
     for item, _level in doc.iterate_items():
         label = getattr(item, "label", None)
-        page = item.prov[0].page_no + page_offset if getattr(item, "prov", None) else None
+        page = item.prov[0].page_no + page_offset if getattr(item, "prov", None) else page_offset + 1
         if label in (DocItemLabel.SECTION_HEADER, DocItemLabel.TITLE):
             text = (getattr(item, "text", "") or "").strip()
             if text:
                 heading = text
+                blocks.append({"text": text, "heading": heading, "page": page})
             continue
         text = getattr(item, "text", None)
         if text is None and hasattr(item, "export_to_markdown"):
@@ -107,16 +139,16 @@ def make_chunks(blocks: list[dict]) -> list[dict]:
 
     def flush():
         nonlocal current
-        if current and len(current["content"].strip()) >= 30:
+        if current and current["content"].strip():
             chunks.append(current)
         current = None
 
     for block in blocks:
         for sentence in _split_sentences(block["text"]):
-            if current and (current["topic"] != block["heading"] or len(current["content"]) + len(sentence) + 1 > TARGET_CHUNK):
+            if current and (current["topic"] != block["heading"] or current["start_page"] != block["page"] or len(current["content"]) + len(sentence) + 1 > TARGET_CHUNK):
                 flush()
             if current is None:
-                current = {"topic": block["heading"], "content": sentence, "start_page": block["page"] or 0, "end_page": block["page"] or 0}
+                current = {"topic": block["heading"], "content": sentence, "start_page": block["page"] or 1, "end_page": block["page"] or 0}
             else:
                 current["content"] += " " + sentence
                 current["end_page"] = block["page"] or current["end_page"]
@@ -163,24 +195,25 @@ def _link_week_topics(db, material_id: int, title: str, course: dict, week_no: i
     """Create (or reuse) the week module and its sub-topics for a teacher material and
     link the material to the week. Returns {sub-topic name: topic_id}."""
     parent_id = db.scalar(
-        "SELECT topic_id FROM topics WHERE course_id = ? AND session_id = ? AND week_no = ? AND parent_topic_id IS NULL",
+        "SELECT TOP 1 topic_id FROM topics WITH (UPDLOCK, HOLDLOCK) WHERE course_id = ? AND session_id = ? AND week_no = ? AND parent_topic_id IS NULL ORDER BY topic_id",
         course["course_id"], course["session_id"], week_no,
     )
     if not parent_id:
         parent_id = db.insert(
             "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
             "OUTPUT INSERTED.topic_id VALUES (?, ?, NULL, ?, ?)",
-            course["course_id"], course["session_id"], week_no, title,
+            course["course_id"], course["session_id"], week_no, title[:255],
         )
     topic_by_name: dict[str, int] = {}
     for name in subtopics_from_chunks(chunks):
-        existing = db.scalar("SELECT topic_id FROM topics WHERE parent_topic_id = ? AND topic_name = ?", parent_id, name)
-        topic_by_name[name] = existing or db.insert(
+        existing = db.scalar("SELECT topic_id FROM topics WHERE parent_topic_id = ? AND LOWER(topic_name) = LOWER(?)", parent_id, name)
+        topic_by_name[name.casefold()] = existing or db.insert(
             "INSERT INTO topics (course_id, session_id, parent_topic_id, week_no, topic_name) "
             "OUTPUT INSERTED.topic_id VALUES (?, ?, ?, ?, ?)",
             course["course_id"], course["session_id"], parent_id, week_no, name,
         )
-    db.execute("UPDATE materials SET topic_id = ? WHERE material_id = ?", parent_id, material_id)
+    db.execute("UPDATE materials SET topic_id = ?, week_no = ? WHERE material_id = ?", parent_id, week_no or None, material_id)
+    topic_by_name[""] = parent_id
     return topic_by_name
 
 
@@ -198,7 +231,7 @@ def link_material_to_week(material_id: int, week_no: int) -> int:
         chunks = [{"topic": r["section_heading"] or "", "content": ""} for r in rows]
         topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
         for r in rows:
-            topic_id = topic_by_name.get(re.sub(r"\s+", " ", r["section_heading"] or "").strip(" #:-"))
+            topic_id = topic_by_name.get(re.sub(r"\s+", " ", r["section_heading"] or "").strip(" #:-").casefold(), topic_by_name[""])
             if topic_id:
                 db.execute("UPDATE document_chunks SET topic_id = ? WHERE chunk_id = ?", topic_id, r["chunk_id"])
         return db.scalar("SELECT topic_id FROM materials WHERE material_id = ?", material_id)
@@ -220,16 +253,14 @@ def _stage(material_id: int, stage: str, percent: int, status: str = "processing
 _pipeline_lock = threading.Lock()  # one material at a time (Docling/embeddings aren't thread-safe)
 
 
-def _build_previews(files: list[str]) -> None:
+def _build_previews(files: list[str]) -> str | None:
     """Convert Office uploads to a viewable preview now, so the first open is instant."""
     from . import preview
 
     for f in files:
-        if preview.needs_preview(f):
-            try:
-                preview.ensure_preview(f)
-            except Exception:  # noqa: BLE001 - previews are best-effort; the viewer retries on open
-                log.exception("Preview generation failed for %s", f)
+        if preview.needs_preview(f) and not preview.ensure_preview(f):
+            return "A viewable preview could not be generated. Download the original file to open it."
+    return None
 
 
 def process_material(material_id: int, files: list[str], text: str | None = None, week_no: int | None = None) -> None:
@@ -237,15 +268,30 @@ def process_material(material_id: int, files: list[str], text: str | None = None
     try:
         with _pipeline_lock:
             _run(material_id, files, text, week_no)
-        _build_previews(files)
+        preview_error = _build_previews(files)
+        if preview_error:
+            _stage(material_id, "indexed", 100, "indexed", error_message=preview_error)
     except Exception as exc:  # noqa: BLE001
         log.exception("Processing failed for material %s", material_id)
-        _stage(material_id, "failed", 100, "failed", error_message=str(exc)[:2000])
+        _stage(material_id, "failed", 100, "failed", error_message=(str(exc) or type(exc).__name__)[:2000])
         with session() as db:
             m = db.one("SELECT uploaded_by, title FROM materials WHERE material_id = ?", material_id)
             if m and m["uploaded_by"]:
                 notify(db, m["uploaded_by"], title="Processing failed", message=f"“{m['title']}” could not be processed: {exc}",
                        kind="failed", action_type="material_status", action_label="View details", target_id=material_id)
+
+
+def _page_count(path: Path) -> int:
+    extension = path.suffix.lower()
+    if extension == ".pdf":
+        from pypdfium2 import PdfDocument
+
+        with PdfDocument(path) as pdf:
+            return len(pdf)
+    if extension == ".pptx":
+        with ZipFile(path) as slides:
+            return sum(bool(re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", name)) for name in slides.namelist())
+    return 1
 
 
 def _run(material_id: int, files: list[str], text: str | None, week_no: int | None) -> None:
@@ -255,7 +301,7 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
     file_type = m["file_type"]
 
     # 1) Extraction -------------------------------------------------------
-    _stage(material_id, "extracting", 35)
+    _stage(material_id, "extracting", 35, error_message=None)
     duration = None
     if file_type in ("audio", "video"):
         # Speech -> English text with Whisper (Urdu lectures are translated), ~1-minute blocks.
@@ -270,38 +316,61 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
     elif file_type == "text":
         blocks = extract_text_file(text or "")
     else:
+        from . import preview
+
         blocks = []
-        for index, f in enumerate(files):
-            # Multiple images: each file counts as one page.
-            offset = index if len(files) > 1 else 0
+        pages = 0
+        for f in files:
+            path = Path(f)
+            if path.suffix.lower() in {".doc", ".docx", ".ppt"}:
+                resource = preview.ensure_preview(path)
+                if resource and resource.suffix.lower() == ".pdf":
+                    path = resource
+            offset = pages
+            pages += _page_count(path)
+            is_image = path.suffix.lower() in media.IMAGE_EXT
             try:
-                blocks += extract_blocks(Path(f), page_offset=offset)
-            except Exception:  # noqa: BLE001 - an image may still be understood by the vision model
-                if Path(f).suffix.lower() not in media.IMAGE_EXT:
+                extracted = extract_blocks(path, page_offset=offset)
+            except Exception:
+                if not is_image:
                     raise
                 log.exception("OCR failed for %s", f)
-            if Path(f).suffix.lower() in media.IMAGE_EXT:
-                # Diagrams/figures: OCR reads the words, the vision model explains the picture.
-                description = media.describe_image(f)
+                extracted = []
+            blocks.extend(extracted)
+            if is_image and sum(len(block["text"].split()) for block in extracted) < 8:
+                try:
+                    description = media.describe_image(f)
+                except Exception:
+                    log.warning("Vision model could not describe %s", f, exc_info=True)
+                    description = ""
                 if description:
-                    blocks.append({"text": description, "heading": "Image description", "page": index + 1})
+                    blocks.append({"text": description, "heading": "Image description", "page": offset + 1})
 
     words = sum(len(b["text"].split()) for b in blocks)
-    pages = max((b["page"] or 0 for b in blocks), default=0) or (len(files) if files else 1)
+    if duration is not None or file_type == "text":
+        pages = 1
     if not blocks:
         raise ValueError("No readable text was found in this material.")
 
     # 2) Analysis: chunks + topics ------------------------------------------
-    _stage(material_id, "analyzing", 65, total_pages=None if duration is not None else pages, word_count=words,
+    _stage(material_id, "analyzing", 65, total_pages=pages, word_count=words,
            **({"duration_seconds": duration} if duration is not None else {}))
     chunks = make_chunks(blocks)
     topic_by_name: dict[str, int] = {}
 
-    if m["uploader_role"] == "teacher" and not week_no:
-        week_no = week_from_title(m["title"]) or week_from_title(m["original_filename"])
+    if not week_no:
+        week_no = (m["week_no"] or week_from_title(m["title"]) or week_from_title(m["original_filename"])
+                   or next((week for block in blocks[:12] if (week := week_from_title(block["text"][:500]))), None))
     with session() as db:
-        if course and course["course_id"] and week_no and m["uploader_role"] == "teacher":
-            topic_by_name = _link_week_topics(db, material_id, m["title"], course, week_no, chunks)
+        if course and course["course_id"]:
+            topic_title = m["title"] if m["uploader_role"] == "teacher" and week_no else (
+                f"Week {week_no}" if week_no else "Unscheduled materials"
+            )
+            topic_by_name = _link_week_topics(db, material_id, topic_title, course, week_no or 0, chunks)
+
+    for chunk in chunks:
+        heading = re.sub(r"\s+", " ", chunk["topic"]).strip(" #:-").casefold()
+        chunk["topic_id"] = topic_by_name.get(heading, topic_by_name.get(""))
 
     # 3) Indexing: embeddings + chunk rows -----------------------------------
     _stage(material_id, "indexing", 85)
@@ -319,6 +388,7 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
             "course_id": course["course_id"] if course else None,
             "offered_id": course["offered_id"] if course else None,
             "allocation_id": m["allocation_id"],
+            "visibility": m["visibility"],
             "filename": m["original_filename"] or m["title"],
         },
         chunks,
@@ -327,11 +397,10 @@ def _run(material_id: int, files: list[str], text: str | None, week_no: int | No
     with session() as db:
         db.execute("DELETE FROM document_chunks WHERE material_id = ?", material_id)
         for i, chunk in enumerate(chunks):
-            topic_id = topic_by_name.get(re.sub(r"\s+", " ", chunk["topic"]).strip(" #:-"))
             db.execute(
                 "INSERT INTO document_chunks (material_id, topic_id, chunk_index, chunk_text, page_number, "
                 "section_heading, token_count, embedding_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                material_id, topic_id, i, chunk["content"], chunk["start_page"] or None,
+                material_id, chunk["topic_id"], i, chunk["content"], chunk["start_page"],
                 chunk["topic"][:255], int(len(chunk["content"].split()) * 1.3), vector_ids[i],
             )
         db.execute(

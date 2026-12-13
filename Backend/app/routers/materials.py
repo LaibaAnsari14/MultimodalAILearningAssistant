@@ -12,25 +12,34 @@ from ..config import settings
 from ..db import Db, get_db
 from ..security import CurrentUser, current_user, current_user_or_query_token, require_student
 from ..services import academic, ingestion, preview
+from ..services.removal import delete_material
 from ..services.notify import notify
 
 router = APIRouter(tags=["materials"])
 
 ALLOWED = {
-    "document": {".pdf", ".doc", ".docx", ".ppt", ".pptx"},
+    "document": {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".txt", ".md"},
     "images": {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"},
     "handwritten": {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".pdf"},
     "audio": {".mp3", ".m4a", ".wav", ".ogg", ".webm", ".aac"},
     "video": {".mp4", ".webm", ".mov", ".mkv"},
 }
-API_TYPE_ALIASES = {"pdf": "document", "image": "images", "voice": "audio"}
+
+def normalize_kind(value: str) -> str:
+    kind = value.strip().lower()
+    if kind in {"text", "doc", "docx", "pdf", "ppt", "pptx"}:
+        return "document"
+    return {"image": "images", "voice": "audio"}.get(kind, kind)
 
 
-def _file_type_for(kind: str, filename: str) -> str:
+def _file_type_for(kind: str, filename: str | None) -> str:
     """Upload kind + extension -> materials.file_type."""
+    kind = normalize_kind(kind)
     if kind == "document":
-        ext = Path(filename).suffix.lower()
+        ext = Path(filename or "").suffix.lower()
         return "pdf" if ext == ".pdf" else "slides" if ext in (".ppt", ".pptx") else "document"
+    if kind in {"images", "handwritten"}:
+        return "pdf" if Path(filename or "").suffix.lower() == ".pdf" else "image"
     return kind
 
 
@@ -40,13 +49,16 @@ async def save_upload(material_id: int, files: list[UploadFile], kind: str) -> t
     folder.mkdir(parents=True, exist_ok=True)
     allowed = ALLOWED.get(kind, set())
     paths, rel, total = [], [], 0
+    limit = settings.max_upload_mb * 1024 * 1024
     for f in files:
         ext = Path(f.filename or "").suffix.lower()
         if allowed and ext not in allowed:
             raise HTTPException(422, f"“{f.filename}” isn’t a supported {kind} file ({', '.join(sorted(allowed))}).")
-        data = await f.read()
+        data = await f.read(limit - total + 1)
+        if not data:
+            raise HTTPException(422, "The selected file is empty.")
         total += len(data)
-        if total > settings.max_upload_mb * 1024 * 1024:
+        if total > limit:
             raise HTTPException(413, f"Upload is larger than {settings.max_upload_mb} MB.")
         name = f"{uuid.uuid4().hex[:10]}{ext}"
         (folder / name).write_bytes(data)
@@ -194,11 +206,12 @@ async def student_upload(
     title: str = Form(..., min_length=1, max_length=200),
     visibility: str = Form("private", pattern="^(private|public)$"),
     text: str = Form(""),
+    week_no: int | None = Form(None, ge=1, le=30),
     file: list[UploadFile] = File(default=[]),
     user: CurrentUser = Depends(require_student),
     db: Db = Depends(get_db),
 ):
-    kind = API_TYPE_ALIASES.get(type, type)
+    kind = "text" if type.strip().lower() == "text" and not file else normalize_kind(type)
     if kind not in ("document", "images", "handwritten", "audio", "text"):
         raise HTTPException(422, "Unsupported material type.")
     if kind == "text" and not text.strip():
@@ -213,17 +226,27 @@ async def student_upload(
     final_visibility = "private" if visibility == "private" else "public" if trusted else "pending_approval"
 
     material_id = create_material(
-        db, title=title.strip(), file_type=_file_type_for(kind, file[0].filename if file else "notes.md"),
+        db, title=title.strip(), file_type="text" if kind == "text" else _file_type_for(kind, file[0].filename),
         uploaded_by=user.id, allocation_id=a["allocation_id"], offered_id=a["offered_id"],
         visibility=final_visibility, original_filename=file[0].filename if file else f"{title}.md",
     )
-    if kind == "text":
-        folder = settings.upload_dir / "materials" / str(material_id)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "notes.md").write_text(text, encoding="utf-8")
-        paths, size, rel = [], len(text.encode()), [f"materials/{material_id}/notes.md"]
-    else:
-        paths, size, rel = await save_upload(material_id, file, kind)
+    week_no = week_no or ingestion.week_from_title(title) or ingestion.week_from_title(file[0].filename if file else None)
+    db.execute("UPDATE materials SET week_no = ? WHERE material_id = ?", week_no, material_id)
+    try:
+        if kind == "text":
+            folder = settings.upload_dir / "materials" / str(material_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "notes.md").write_text(text, encoding="utf-8")
+            paths, size, rel = [], len(text.encode()), [f"materials/{material_id}/notes.md"]
+        else:
+            paths, size, rel = await save_upload(material_id, file, kind)
+    except (HTTPException, OSError) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else "The server could not store the uploaded file."
+        db.execute("UPDATE materials SET processing_status = 'failed', processing_stage = 'failed', error_message = ? WHERE material_id = ?", detail, material_id)
+        db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(500, detail) from exc
     db.execute(
         "UPDATE materials SET file_url = ?, file_size_bytes = ?, file_count = ? WHERE material_id = ?",
         json.dumps(rel), size, len(rel) if len(rel) > 1 else None, material_id,
@@ -238,7 +261,7 @@ async def student_upload(
             target_id=material_id, sender_id=user.id, allocation_id=a["allocation_id"],
         )
     db.commit()  # make the row visible to the background job
-    ingestion.start_processing(material_id, paths, text if kind == "text" else None)
+    ingestion.start_processing(material_id, paths, text if kind == "text" else None, week_no)
     return {"id": str(material_id), "status": "processing", "visibility": final_visibility}
 
 
@@ -249,6 +272,19 @@ def _require_access(db: Db, user: CurrentUser, material_id: int) -> dict:
     if not academic.can_access_material(db, user, material_id):
         raise HTTPException(404, "Material not found.")
     return db.one(academic.MATERIAL_SELECT + " WHERE m.material_id = ?", material_id)
+
+
+@router.delete("/materials/{material_id}")
+def delete_own_material(material_id: int, user: CurrentUser = Depends(current_user), db: Db = Depends(get_db)):
+    row = db.one("SELECT uploaded_by, processing_status FROM materials WHERE material_id = ?", material_id)
+    if not row:
+        raise HTTPException(404, "Material not found.")
+    if row["uploaded_by"] != user.id:
+        raise HTTPException(403, "Only the uploader can delete this material.")
+    if row["processing_status"] in ("pending", "processing"):
+        raise HTTPException(409, "Wait for processing to finish before deleting this material.")
+    delete_material(db, material_id)
+    return {"ok": True}
 
 
 @router.get("/materials/{material_id}")
@@ -331,7 +367,7 @@ def material_status(material_id: int, user: CurrentUser = Depends(current_user),
     return {
         "id": str(material_id),
         "title": m["title"],
-        "subtitle": f"Wk {topic['week_no']:02d} ({topic['topic_name']})" if topic else (m["original_filename"] or ""),
+        "subtitle": f"Wk {topic['week_no']:02d} ({topic['topic_name']})" if topic and topic["week_no"] else (m["original_filename"] or ""),
         "status": m["processing_status"],
         "stage": m["processing_stage"] or "uploaded",
         "progress_percent": m["progress_percent"] or 0,
