@@ -33,7 +33,7 @@ export const ONBOARDING_SLIDES = [
     title: "Bring every way you learn",
     titleHighlight: "every way",
     description:
-      "Upload lecture PDFs, screenshots, handwritten notes, recordings, or quick text. ScholarAI turns them into one searchable study library.",
+      "Upload lecture PDFs, screenshots, handwritten notes, recordings, or quick text. CurioCortex turns them into one searchable study library.",
   },
   {
     id: "grounded-intelligence",
