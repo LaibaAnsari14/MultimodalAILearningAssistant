@@ -1,17 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import ROUTES from "@/config/routes";
+import { parentRoute } from "@/config/backRoutes";
 
 /**
  * Page title row: optional back button, title (+ optional subtitle), optional right-side action.
- * Back goes back in history when possible, otherwise to `fallbackHref`.
+ * Back follows the app flow (config/backRoutes.js): it opens this screen's parent,
+ * never "whatever was open last". Pass `backHref` when the parent depends on loaded data.
  *
  * @param {string} title
  * @param {string} [subtitle]
  * @param {boolean} [showBack=true]
  * @param {React.ComponentType} [backIcon] - ArrowLeft (default) or ChevronLeft
+ * @param {string} [backHref] - explicit parent route; overrides the flow map
  * @param {React.ReactNode} [action] - e.g. an edit IconButton
  */
 export default function PageHeader({
@@ -19,14 +21,15 @@ export default function PageHeader({
   subtitle,
   showBack = true,
   backIcon: BackIcon = ArrowLeft,
-  fallbackHref = ROUTES.home,
+  backHref,
   action,
 }) {
   const router = useRouter();
+  const pathname = usePathname();
 
   const goBack = () => {
-    if (typeof window !== "undefined" && window.history.length > 1) router.back();
-    else router.push(fallbackHref);
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    router.push(backHref || parentRoute(pathname, search));
   };
 
   return (

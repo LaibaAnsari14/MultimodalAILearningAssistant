@@ -63,7 +63,7 @@ export default function MaterialViewerScreen({ materialId }) {
       <PageHeader
         title={m?.title ?? "Material"}
         subtitle={m?.course ? `${m.course.code} · ${m.course.title}` : undefined}
-        fallbackHref={ROUTES.materials}
+        backHref={m?.course ? ROUTES.courseMaterials(m.course.id) : ROUTES.materials}
       />
 
       {loading && !m ? (

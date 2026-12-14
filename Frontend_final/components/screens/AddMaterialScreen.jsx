@@ -60,7 +60,7 @@ export default function AddMaterialScreen() {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Add Material" fallbackHref={ROUTES.materials} />
+      <PageHeader title="Add Material" />
 
       <form noValidate onSubmit={form.submit} className="mt-4 space-y-4 lg:space-y-5">
         <div className="motion-safe:animate-fadeIn">

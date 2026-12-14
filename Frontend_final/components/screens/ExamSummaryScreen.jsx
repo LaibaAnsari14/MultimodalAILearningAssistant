@@ -26,7 +26,7 @@ export default function ExamSummaryScreen({ summaryId }) {
       <PageHeader
         title={s ? `${s.label} summary` : "Exam summary"}
         subtitle={s ? `${s.course.title} · weeks ${s.fromWeek}–${s.toWeek}` : undefined}
-        fallbackHref={s ? ROUTES.examPrep(s.course.id, s.exam) : ROUTES.examPrep()}
+        backHref={s ? ROUTES.examPrep(s.course.id, s.exam) : ROUTES.examPrep()}
       />
 
       {loading && !s ? (

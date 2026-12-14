@@ -3,7 +3,6 @@
 import { useCallback, useState } from "react";
 import { Check, Clock3, ExternalLink, FileText, LoaderCircle, X } from "lucide-react";
 
-import ROUTES from "@/config/routes";
 import teacherService from "@/services/teacherService";
 import useAsyncData from "@/hooks/useAsyncData";
 import { formatFileSize } from "@/lib/format";
@@ -52,7 +51,7 @@ export default function ReviewUploadScreen({ materialId }) {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Review Public Upload" fallbackHref={ROUTES.teacher.notifications} />
+      <PageHeader title="Review Public Upload" />
 
       {loading && !r ? (
         <div className="mt-5 space-y-3" aria-busy="true">

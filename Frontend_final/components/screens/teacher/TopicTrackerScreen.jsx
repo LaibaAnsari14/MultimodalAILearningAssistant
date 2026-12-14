@@ -62,7 +62,7 @@ export default function TopicTrackerScreen() {
 
   return (
     <div className="max-w-[860px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Topic Tracker" fallbackHref={ROUTES.teacher.home} action={bell} />
+      <PageHeader title="Topic Tracker" action={bell} />
 
       {loading && !data ? (
         <div className="mt-5 space-y-3" aria-busy="true">

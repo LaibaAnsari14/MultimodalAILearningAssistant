@@ -3,7 +3,6 @@
 import { useCallback, useState } from "react";
 import { Check } from "lucide-react";
 
-import ROUTES from "@/config/routes";
 import summaryService from "@/services/summaryService";
 import useAsyncData from "@/hooks/useAsyncData";
 import useStudyTimer from "@/hooks/useStudyTimer";
@@ -38,7 +37,7 @@ export default function SummaryScreen({ summaryId }) {
 
   return (
     <div className="max-w-[960px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title={title} fallbackHref={ROUTES.practice} />
+      <PageHeader title={title} />
 
       {loading && !s ? (
         <div className="mt-5 space-y-3" aria-busy="true">

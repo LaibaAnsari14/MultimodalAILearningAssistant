@@ -43,7 +43,7 @@ export default function QuizScreen({ quizId }) {
   if (error) {
     return (
       <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9">
-        <PageHeader title="Quiz" fallbackHref={ROUTES.practice} />
+        <PageHeader title="Quiz" />
         <ErrorState title="Couldn’t load this quiz" message={error.message} />
       </div>
     );
@@ -58,7 +58,6 @@ export default function QuizScreen({ quizId }) {
       <PageHeader
         title={session?.title ?? "Quiz"}
         subtitle={session ? `Adaptive difficulty · ${session.difficultyLabel}` : undefined}
-        fallbackHref={ROUTES.practice}
       />
 
       {!session || !question ? (

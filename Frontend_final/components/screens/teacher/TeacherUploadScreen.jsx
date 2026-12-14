@@ -118,7 +118,7 @@ export default function TeacherUploadScreen() {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 min-h-[calc(100vh-88px)] lg:min-h-screen flex flex-col">
-      <PageHeader title="Upload Material" fallbackHref={ROUTES.teacher.home} />
+      <PageHeader title="Upload Material" />
 
       {loading && !data ? (
         <div className="mt-5 space-y-3" aria-busy="true">

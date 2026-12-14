@@ -60,7 +60,7 @@ export default function GenerateFlashcardsScreen() {
 
   return (
     <div className="max-w-[720px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 min-h-[calc(100vh-88px)] lg:min-h-screen flex flex-col">
-      <PageHeader title="Generate flashcards" fallbackHref={ROUTES.practice} />
+      <PageHeader title="Generate flashcards" />
 
       {catalog.error && !catalog.ready ? (
         <ErrorState title="Couldn’t load your materials" message={catalog.error.message} onRetry={catalog.reload} />

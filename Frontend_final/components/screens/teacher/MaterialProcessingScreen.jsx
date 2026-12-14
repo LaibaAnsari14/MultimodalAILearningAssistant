@@ -55,7 +55,7 @@ export default function MaterialProcessingScreen({ materialId }) {
   if (error && !status) {
     return (
       <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9">
-        <PageHeader title="Preparing your material" fallbackHref={ROUTES.teacher.home} />
+        <PageHeader title="Preparing your material" />
         <ErrorState title="Couldn’t load the status" message={error.message} />
       </div>
     );
@@ -82,7 +82,7 @@ export default function MaterialProcessingScreen({ materialId }) {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Preparing your material" subtitle={status?.subtitle || status?.title} fallbackHref={ROUTES.teacher.home} />
+      <PageHeader title="Preparing your material" subtitle={status?.subtitle || status?.title} />
 
       <div className="mt-6 flex flex-col items-center text-center" aria-live="polite">
         <ProgressRing

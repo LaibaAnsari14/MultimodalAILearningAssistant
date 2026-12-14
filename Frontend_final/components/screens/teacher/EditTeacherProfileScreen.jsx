@@ -56,7 +56,7 @@ export default function EditTeacherProfileScreen() {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Edit teacher profile" fallbackHref={ROUTES.teacher.profile} />
+      <PageHeader title="Edit teacher profile" />
 
       {loading && !p ? (
         <div className="mt-5 space-y-3" aria-busy="true">

@@ -70,7 +70,7 @@ export default function CreateQuizScreen() {
 
   return (
     <div className="max-w-[720px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 min-h-[calc(100vh-88px)] lg:min-h-screen flex flex-col">
-      <PageHeader title="Create a quiz" fallbackHref={ROUTES.practice} />
+      <PageHeader title="Create a quiz" />
 
       {catalog.error && !catalog.ready ? (
         <ErrorState title="Couldn’t load your courses" message={catalog.error.message} onRetry={catalog.reload} />

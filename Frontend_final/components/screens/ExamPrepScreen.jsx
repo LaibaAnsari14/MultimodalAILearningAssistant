@@ -120,7 +120,7 @@ export default function ExamPrepScreen() {
 
   return (
     <div className="max-w-[900px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Exam Preparation" fallbackHref={ROUTES.home} />
+      <PageHeader title="Exam Preparation" />
 
       {loading && !data ? (
         <div className="mt-5 space-y-3" aria-busy="true">

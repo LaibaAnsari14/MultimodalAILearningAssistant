@@ -43,7 +43,7 @@ export default function CourseMaterialsScreen({ courseId }) {
 
   return (
     <div className="max-w-[1100px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Materials" fallbackHref={ROUTES.materials} />
+      <PageHeader title="Materials" />
 
       {loading && !course ? (
         <div className="mt-5 space-y-3" aria-busy="true">

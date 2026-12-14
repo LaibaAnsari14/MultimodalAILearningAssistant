@@ -3,7 +3,6 @@
 import { useCallback } from "react";
 import { Check, X } from "lucide-react";
 
-import ROUTES from "@/config/routes";
 import quizService from "@/services/quizService";
 import useAsyncData from "@/hooks/useAsyncData";
 
@@ -20,7 +19,7 @@ export default function QuizReviewScreen({ quizId }) {
 
   return (
     <div className="max-w-[760px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Review answers" subtitle={data?.title} fallbackHref={ROUTES.quizResults(quizId)} />
+      <PageHeader title="Review answers" subtitle={data?.title} />
 
       {loading && !data ? (
         <div className="mt-5 space-y-3" aria-busy="true">

@@ -44,7 +44,7 @@ export default function ResetPasswordScreen() {
   return (
     <div className={`${inter.className} min-h-screen w-full bg-curio-canvas text-curio-ink flex justify-center px-6`}>
       <div className="w-full max-w-[420px] pt-6 lg:pt-10">
-        <PageHeader title="Reset password" fallbackHref={ROUTES.signIn} />
+        <PageHeader title="Reset password" />
         <div className="mt-10 w-[58px] h-[58px] rounded-[16px] bg-[#E2E4F7] flex items-center justify-center">
           <KeyRound className="w-[24px] h-[24px] text-curio-accent" strokeWidth={1.6} aria-hidden="true" />
         </div>

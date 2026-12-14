@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, Quote, RefreshCw, RotateCcw } from "lucide-react";
 
-import ROUTES from "@/config/routes";
 import flashcardsService from "@/services/flashcardsService";
 import useAsyncData from "@/hooks/useAsyncData";
 import useStudyTimer from "@/hooks/useStudyTimer";
@@ -68,7 +67,7 @@ export default function StudyFlashcardsScreen({ deckId }) {
 
   return (
     <div className="max-w-[720px] mx-auto px-5 md:px-8 pt-5 lg:pt-9 pb-10">
-      <PageHeader title="Study flashcards" subtitle={deck?.materialTitle} fallbackHref={ROUTES.practice} />
+      <PageHeader title="Study flashcards" subtitle={deck?.materialTitle} />
 
       {loading && !deck ? (
         <div className="mt-6 h-[380px] rounded-[22px] bg-[#E1E4F0] animate-pulse" aria-busy="true" />

@@ -39,7 +39,6 @@ export default function QuizResultsScreen({ quizId }) {
       <PageHeader
         title="Quiz complete"
         subtitle={r ? `${r.title} · ${r.total} questions` : undefined}
-        fallbackHref={ROUTES.practice}
       />
 
       {loading && !r ? (
